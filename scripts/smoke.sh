@@ -49,12 +49,20 @@ package() {
 }
 PKGBUILD
     runuser -u builder -- bash -euc 'cd /build && makepkg --noconfirm --cleanbuild'
-    test -f /build/arch-image-smoke-1-1-aarch64.pkg.tar.zst
+    test -f /build/arch-image-smoke-1-1-aarch64.pkg.tar.zst || {
+      echo 'Expected fixture archive missing:' >&2
+      ls -l /build >&2
+      exit 1
+    }
     if pacman -U --noconfirm /build/arch-image-smoke-1-1-aarch64.pkg.tar.zst >/tmp/unsigned-check.log 2>&1; then
       echo "Unsigned package was accepted!" >&2
       exit 1
     fi
-    grep -Eq "missing required signature|invalid or corrupted package.*PGP signature" /tmp/unsigned-check.log
+    cat /tmp/unsigned-check.log
+    grep -Eq "missing required signature|invalid or corrupted package.*PGP signature" /tmp/unsigned-check.log || {
+      echo 'Unsigned package failed for an unrecognized reason; refusing publication.' >&2
+      exit 1
+    }
     ! pacman -Q arch-image-smoke >/dev/null 2>&1
 fi
 SMOKE
