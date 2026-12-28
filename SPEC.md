@@ -49,6 +49,10 @@ GPG diagnostics remain suppressed.
 Perform a full signed system upgrade. `base-devel` additionally installs the
 upstream build-tool group and Python. No default weak passwords, SSH host keys,
 machine identity or local certification private key may be distributed.
+During image construction only, pass `--disable-sandbox-filesystem` to pacman:
+BuildKit denies application of its Landlock downloader ruleset. Keep package
+signatures and pacman's syscall sandbox enabled. Do not persist any sandbox
+disable directive in pacman.conf; native runtime smoke tests retain Landlock.
 Root entrypoint initializes the per-container certification key and authenticates
 the pinned upstream signer; non-root entrypoints do not mutate the keyring.
 Custom trust is not reset on container restart. Command defaults to bash.

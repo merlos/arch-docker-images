@@ -29,6 +29,7 @@ docker run --rm -i --cidfile "$state/cid" --cap-drop=ALL \
   grep -qx "SigLevel = Required TrustedOnly DatabaseOptional" /etc/pacman.conf
   grep -qx "LocalFileSigLevel = Required TrustedOnly" /etc/pacman.conf
   grep -qx "RemoteFileSigLevel = Required TrustedOnly" /etc/pacman.conf
+  ! grep -Eq "^[[:space:]]*DisableSandbox([[:space:]]|Filesystem|Syscalls|$)" /etc/pacman.conf
   ! grep -Eq -- "--allow-weak|--allow-broken" /usr/bin/pacman-key
   pacman -Syu --noconfirm --needed glib-networking nodejs npm
 if [[ $variant == base-devel ]]; then

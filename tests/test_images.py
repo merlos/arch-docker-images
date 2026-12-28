@@ -200,6 +200,18 @@ class Workflow(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(output.exists())
 
+    def test_landlock_exception_is_build_only(self):
+        setup = (ROOT / "scripts/setup.sh").read_text()
+        self.assertEqual(setup.count("pacman --disable-sandbox-filesystem -Syu"), 2)
+        self.assertNotIn("--disable-sandbox-syscalls", setup)
+        self.assertNotRegex(setup, r"--disable-sandbox(?:\s|$)")
+        self.assertIn("Refusing persisted pacman sandbox disabling directives", setup)
+        self.assertNotRegex(setup, r"(?:printf|echo|sed).*DisableSandbox.*(?:>>|/etc/pacman.conf)")
+        for name in ("entrypoint.sh", "smoke.sh"):
+            text = (ROOT / "scripts" / name).read_text()
+            self.assertNotIn("--disable-sandbox", text)
+        self.assertIn('! grep -Eq "^[[:space:]]*DisableSandbox', (ROOT / "scripts/smoke.sh").read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -27,12 +27,18 @@ sed -i -E \
 grep -qx 'SigLevel = Required TrustedOnly DatabaseOptional' /etc/pacman.conf
 grep -qx 'LocalFileSigLevel = Required TrustedOnly' /etc/pacman.conf
 grep -qx 'RemoteFileSigLevel = Required TrustedOnly' /etc/pacman.conf
+if grep -Eq '^[[:space:]]*DisableSandbox([[:space:]]|Filesystem|Syscalls|$)' /etc/pacman.conf; then
+  echo 'Refusing persisted pacman sandbox disabling directives.' >&2
+  exit 1
+fi
 
 /usr/local/bin/arch-image-entrypoint true
+# BuildKit-only Landlock compatibility: never disable syscall filtering or
+# persist the filesystem exception into the exported image's configuration.
 if [[ $1 == base-devel ]]; then
-  pacman -Syu --noconfirm --needed base-devel python
+  pacman --disable-sandbox-filesystem -Syu --noconfirm --needed base-devel python
 else
-  pacman -Syu --noconfirm
+  pacman --disable-sandbox-filesystem -Syu --noconfirm
 fi
 # An upgrade can replace GnuPG binaries while leaving an old daemon alive.
 /usr/local/bin/arch-image-entrypoint true

@@ -50,6 +50,11 @@ locally certified directly; historical SHA-1 third-party certifications are
 not enabled. Upstream databases remain optional-signature because they are unsigned.
 Local certification private keys are removed from exported images.
 
+During image construction only, pacman uses `--disable-sandbox-filesystem`
+because BuildKit prevents applying its Landlock downloader ruleset. Signature
+verification and syscall filtering stay enabled. This option is not persisted
+in the image configuration; runtime smoke tests use normal sandbox settings.
+
 Published image digests have GitHub Actions keyless signatures and provenance.
 With Cosign installed, replace `sha256:...` with the published digest:
 

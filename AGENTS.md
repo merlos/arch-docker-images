@@ -15,6 +15,10 @@ to running images. Rootfs extraction belongs to Docker, not the host.
 Rootfs basenames may contain literal systemd `\xHH` escapes; preserve those bytes,
 never decode them. Traversal, control bytes and escaped directory components fail.
 Do not publish from PRs. Pin actions and consumer references to immutable IDs.
+The approved BuildKit compatibility exception is pacman's
+`--disable-sandbox-filesystem` during image construction only. Never persist
+sandbox-disabling directives or disable signatures/syscall filtering. Runtime
+smoke tests use normal sandbox settings.
 No GHCR token in image builds/tests. Updating the upstream key needs explicit review.
 
 Validation: `python3 -m unittest discover -s tests -v`, shell `bash -n`, and
