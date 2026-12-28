@@ -1,0 +1,7 @@
+**
+!Dockerfile
+!rootfs.tar.gz
+!provenance.json
+!upstream.asc
+!entrypoint.sh
+!setup.sh

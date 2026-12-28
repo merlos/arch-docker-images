@@ -1,0 +1,90 @@
+name: Build and publish ARM images
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: arch-images-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -v
+      - name: Check shell syntax
+        run: |
+          for script in scripts/*.sh; do bash -n "$script"; done
+          python3 scripts/fetch.py --help
+
+  build:
+    needs: offline
+    if: >-
+      github.repository == 'merlos/arch-docker-images' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Verify upstream, build and test both variants natively
+        run: scripts/build.sh "$RUNNER_TEMP/arch-images"
+      - name: Retain tested images and verification record
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tested-arm-images
+          path: |
+            ${{ runner.temp }}/arch-images/base.tar.gz
+            ${{ runner.temp }}/arch-images/base.id
+            ${{ runner.temp }}/arch-images/base-devel.tar.gz
+            ${{ runner.temp }}/arch-images/base-devel.id
+            ${{ runner.temp }}/arch-images/provenance.json
+            ${{ runner.temp }}/arch-images/checksums.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: >-
+      github.repository == 'merlos/arch-docker-images' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: tested-arm-images
+          path: ${{ runner.temp }}/arch-images
+      - name: Verify the complete artifact before registry authentication
+        run: python3 scripts/artifacts.py verify "$RUNNER_TEMP/arch-images"
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+        with:
+          cosign-release: v3.1.7
+      - name: Publish tested images, signatures and provenance
+        run: scripts/publish.sh "$RUNNER_TEMP/arch-images"
