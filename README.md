@@ -36,6 +36,79 @@ Build packages as a non-root user, never on the host or in a credential-bearing
 container. Do not mount your home, Docker socket or signing/deployment secrets.
 An image alone is not a security sandbox for hostile recipes.
 
+## Build an Arch Linux ARM package on GitHub
+
+The `base-devel` image can provide a native, disposable package builder on
+GitHub's ARM runner. These images are used for package builds by
+[caur.merlos.org](https://caur.merlos.org/).
+
+The following workflow expects a `PKGBUILD` at the repository root. Replace the
+example image digest with a published `base-devel` digest:
+
+```yaml
+name: Build Arch Linux ARM package
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Build aarch64 package
+        env:
+          IMAGE: ghcr.io/merlos/archlinuxarm@sha256:REPLACE_WITH_BASE_DEVEL_DIGEST
+        run: |
+          mkdir -p "$RUNNER_TEMP/packages"
+          docker run --rm --platform linux/arm64 \
+            --cap-drop=ALL \
+            --cap-add=CHOWN --cap-add=SETUID --cap-add=SETGID \
+            --cap-add=DAC_OVERRIDE --cap-add=FOWNER \
+            --pids-limit=512 --memory=6g --cpus=2 \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/src,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/packages,dst=/out" \
+            "$IMAGE" bash -euc '
+              pacman -Syu --noconfirm --needed git sudo
+              useradd --create-home builder
+              printf "builder ALL=(root) NOPASSWD: /usr/bin/pacman\n" \
+                > /etc/sudoers.d/makepkg
+              chmod 0440 /etc/sudoers.d/makepkg
+              install -d -o builder -g builder /build
+              cp -a /src/. /build/
+              chown -R builder:builder /build
+              runuser -u builder -- bash -c \
+                "cd /build && makepkg --syncdeps --noconfirm --cleanbuild"
+              shopt -s nullglob
+              packages=(/build/*.pkg.tar.*)
+              ((${#packages[@]})) || {
+                echo "makepkg produced no package archive" >&2
+                exit 1
+              }
+              cp -- "${packages[@]}" /out/
+            '
+
+      - name: Upload package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: archlinuxarm-package
+          path: ${{ runner.temp }}/packages/*.pkg.tar.*
+          if-no-files-found: error
+```
+
+The ARM runner executes `makepkg` natively; no QEMU or cross-compilation is
+involved. Review every `PKGBUILD` before running it, especially for pull
+requests from forks. The workflow deliberately keeps Git credentials and other
+secrets out of the build container.
+
 ## Trust and verification
 
 The vendored upstream key is pinned to
