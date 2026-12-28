@@ -163,6 +163,12 @@ class Handoff(unittest.TestCase):
 
 
 class Workflow(unittest.TestCase):
+    def test_fixture_uses_upstream_package_extension(self):
+        smoke = (ROOT / "scripts/smoke.sh").read_text()
+        self.assertIn('fixture="/build/arch-image-smoke-1-1-aarch64${PKGEXT}"', smoke)
+        self.assertIn('pacman -U --noconfirm "$fixture"', smoke)
+        self.assertNotIn(".pkg.tar.zst", smoke)
+
     def test_publication_is_separate_and_main_only(self):
         text = (ROOT / ".github/workflows/publish.yml").read_text()
         build = text.split("  build:\n", 1)[1].split("  publish:\n", 1)[0]

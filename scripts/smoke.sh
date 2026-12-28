@@ -49,12 +49,13 @@ package() {
 }
 PKGBUILD
     runuser -u builder -- bash -euc 'cd /build && makepkg --noconfirm --cleanbuild'
-    test -f /build/arch-image-smoke-1-1-aarch64.pkg.tar.zst || {
+    fixture="/build/arch-image-smoke-1-1-aarch64${PKGEXT}"
+    test -f "$fixture" || {
       echo 'Expected fixture archive missing:' >&2
       ls -l /build >&2
       exit 1
     }
-    if pacman -U --noconfirm /build/arch-image-smoke-1-1-aarch64.pkg.tar.zst >/tmp/unsigned-check.log 2>&1; then
+    if pacman -U --noconfirm "$fixture" >/tmp/unsigned-check.log 2>&1; then
       echo "Unsigned package was accepted!" >&2
       exit 1
     fi
