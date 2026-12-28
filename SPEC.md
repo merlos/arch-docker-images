@@ -29,6 +29,8 @@ Reject expired/revoked/invalid signatures and keys; never allow weak signatures.
 Bound downloads, extract no rootfs on the host, and repack verified archive bytes before
 Docker ADD: reject unsafe member paths, duplicates, escaping links and special files
 outside `/dev`; omit device nodes under `/dev`. Permit ordinary in-root filesystem symlinks.
+Preserve literal systemd-style `\xHH` escapes in basenames without decoding them;
+reject other backslashes, escaped directory components and actual control bytes.
 Remove certification/SSH secrets and caches, lock password records and clear machine
 identity before ADD so sensitive originals cannot remain in lower image layers.
 Record original archive/signature/key and sanitized archive

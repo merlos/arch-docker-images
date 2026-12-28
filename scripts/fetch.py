@@ -102,11 +102,16 @@ def validate_signature_status(text):
 
 
 def normalized(name):
-    if not isinstance(name, str) or name.startswith("/") or re.search(r"[\\\x00-\x1f\x7f]", name):
-        raise RuntimeError("unsafe rootfs member path")
+    # Linux treats systemd's literal \xHH unit-name escapes as filename bytes,
+    # not path separators or decoded controls. Preserve them; never unescape.
+    if (not isinstance(name, str) or name.startswith("/")
+            or re.search(r"[\x00-\x1f\x7f]", name)
+            or re.search(r"\\(?!x[0-9a-fA-F]{2})", name)
+            or "\\" in posixpath.dirname(name)):
+        raise RuntimeError("unsafe rootfs member path: " + json.dumps(str(name)[:160], ensure_ascii=True))
     parts = name.split("/")
     if ".." in parts:
-        raise RuntimeError("rootfs member traversal")
+        raise RuntimeError("rootfs member traversal: " + json.dumps(name[:160], ensure_ascii=True))
     result = posixpath.normpath(name)
     if result in ("", "."):
         return ""
@@ -150,7 +155,9 @@ def sanitize(source, destination):
                         raise RuntimeError("unsupported special rootfs member")
                     if member.issym():
                         target = member.linkname
-                        if re.search(r"[\\\x00-\x1f\x7f]", target):
+                        if (re.search(r"[\x00-\x1f\x7f]", target)
+                                or re.search(r"\\(?!x[0-9a-fA-F]{2})", target)
+                                or "\\" in posixpath.dirname(target)):
                             raise RuntimeError("unsafe rootfs symlink")
                         joined = posixpath.normpath(
                             target.lstrip("/") if target.startswith("/")

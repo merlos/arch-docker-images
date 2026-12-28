@@ -12,6 +12,8 @@ container images from signed upstream root filesystems. Read `SPEC.md`.
 Never disable TLS verification, accept unsigned rootfs/packages, enable weak
 signatures, install host packages/emulation, or expose host homes/sockets/secrets
 to running images. Rootfs extraction belongs to Docker, not the host.
+Rootfs basenames may contain literal systemd `\xHH` escapes; preserve those bytes,
+never decode them. Traversal, control bytes and escaped directory components fail.
 Do not publish from PRs. Pin actions and consumer references to immutable IDs.
 No GHCR token in image builds/tests. Updating the upstream key needs explicit review.
 

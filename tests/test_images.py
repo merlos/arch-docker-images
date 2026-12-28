@@ -92,11 +92,13 @@ class Rootfs(unittest.TestCase):
                 ("usr/bin/bash", "file", b"fixture executable"),
                 ("bin", "symlink", "usr/bin"),
                 ("usr/bin/sh", "hardlink", "usr/bin/bash"),
+                ("usr/lib/systemd/system/system-systemd\\x2dveritysetup.slice", "file", b"unit fixture"),
             ])
             fetch.sanitize(source, target)
             with tarfile.open(target) as archive:
                 names = archive.getnames()
-                self.assertEqual(set(names), {"etc/shadow", "etc/machine-id", "usr/bin/bash", "bin", "usr/bin/sh"})
+                self.assertEqual(set(names), {"etc/shadow", "etc/machine-id", "usr/bin/bash", "bin", "usr/bin/sh",
+                                             "usr/lib/systemd/system/system-systemd\\x2dveritysetup.slice"})
                 self.assertEqual(archive.extractfile("etc/machine-id").read(), b"")
                 shadow = archive.extractfile("etc/shadow").read()
                 self.assertNotIn(b"secret", shadow)
@@ -113,6 +115,8 @@ class Rootfs(unittest.TestCase):
             [("a", "fifo", "")],
             [("a", "hardlink", "future")],
             [("a\\b", "file", b"bad")],
+            [("dir\\x2d/name", "file", b"bad")],
+            [("literal\ncontrol", "file", b"bad")],
         ]
         for entries in bad:
             with self.subTest(entries=entries), tempfile.TemporaryDirectory() as temp:
