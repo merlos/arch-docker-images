@@ -5,3 +5,4 @@
 !upstream.asc
 !entrypoint.sh
 !setup.sh
+!target.env

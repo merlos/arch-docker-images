@@ -1,7 +1,8 @@
 #!/bin/bash
 # Runs only during a trusted Docker image build, never on the host.
 set -euo pipefail
-[[ $(uname -m) == aarch64 ]]
+source /usr/share/arch-docker-images/target.env
+[[ $(uname -m) == "$EXPECTED_HOST" ]]
 case "${1:-}" in
   base|base-devel) ;;
   *) exit 2 ;;
@@ -43,7 +44,7 @@ fi
 # An upgrade can replace GnuPG binaries while leaving an old daemon alive.
 /usr/local/bin/arch-image-entrypoint true
 source /etc/makepkg.conf
-[[ $CARCH == aarch64 ]]
+[[ $CARCH == "$EXPECTED_CARCH" ]]
 
 passwd -l root >/dev/null
 if id alarm >/dev/null 2>&1; then usermod -L alarm; fi

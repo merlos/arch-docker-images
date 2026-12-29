@@ -1,18 +1,31 @@
-# Arch Linux ARM Docker images
+# Arch-family Docker images
 
-Generic **linux/arm64** containers built from a signature-verified
+Generic native containers built from a signature-verified
 [official Arch Linux ARM root filesystem](https://archlinuxarm.org/about/downloads).
 No third-party base image, cross-emulation or device-specific kernel.
 
 These are **project-maintained images**, not Docker Official Images or
 containers maintained by Arch Linux ARM.
 
+| Architecture | Docker platform | Distribution | Status |
+| --- | --- | --- | --- |
+| x86_64 | linux/amd64 | Arch Linux | Gated pending signing/bootstrap review |
+| aarch64 | linux/arm64 | Arch Linux ARM | Enabled |
+| armv7h | linux/arm/v7 | Arch Linux ARM | Opt-in native runner |
+| riscv64 | linux/riscv64 | Arch Linux RISC-V | Gated pending signed bootstrap/trust review |
+| powerpc64le | linux/ppc64le | Arch POWER | Gated pending signed ISO adapter/trust review |
+
+The catalog does **not** imply that all five platforms are already supported.
+
 ## Images
 
 | Image | Contents |
 | --- | --- |
-| `ghcr.io/merlos/archlinuxarm:base` | Upgraded rootfs foundation |
-| `ghcr.io/merlos/archlinuxarm:base-devel` | Foundation plus `base-devel` and Python |
+| `ghcr.io/merlos/archlinux:base` | Upgraded rootfs foundation |
+| `ghcr.io/merlos/archlinux:base-devel` | Foundation plus `base-devel` and Python |
+
+The existing `ghcr.io/merlos/archlinuxarm` location is maintained as an ARM-only
+compatibility package with the same tag scheme.
 
 Publication also creates `base-<commit>-<run>-<attempt>` and
 `base-devel-<commit>-<run>-<attempt>` tags. Use the published digest rather than a
@@ -20,7 +33,7 @@ mutable convenience tag for CI:
 
 ```sh
 docker run --rm -it --platform linux/arm64 \
-  ghcr.io/merlos/archlinuxarm:base-devel bash
+  ghcr.io/merlos/archlinux:base-devel bash
 ```
 
 Root startup initializes per-container package trust. Non-root startup does not;
@@ -147,12 +160,14 @@ URLs and package repositories roll forward.
 
 ## Build and test
 
-Requires a native **aarch64 Linux** host, Docker, GnuPG and Python 3.11+.
+Requires the selected native **aarch64 or ARMv7 Linux** host, Docker, GnuPG and Python 3.11+.
 No host package installation or emulation setup is performed.
 
 ```sh
 python3 -m unittest discover -s tests -v
 scripts/build.sh /path/to/NEW-output-directory
+# On a native armv7l host:
+scripts/build.sh /path/to/another-NEW-output-directory armv7h
 ```
 
 The native build downloads a roughly 800 MB rootfs plus updates, needs several GB
@@ -162,13 +177,57 @@ On x86_64, offline tests run but native builds deliberately refuse.
 
 ## Publication and maintenance
 
-Pushes to `main` and manual Actions dispatches run verification, native build and
+Pushes to `main`, manual Actions dispatches and monthly scheduled runs perform verification, native build and
 tests before a separate GHCR publication job. Pull requests run offline tests
 only. No registry token is provided to image builds or tests.
 Review rootfs/key updates and workflow changes before merging.
 
-**First publication:** GitHub may initially create the GHCR package as private.
-Set the `archlinuxarm` package's visibility to **Public** in GitHub package
+### Monthly partial releases and backfills
+
+The schedule runs on the first day of each month at **06:17 UTC** (GitHub may
+delay it). Monthly tags are:
+
+- `2026-03` and `base-2026-03`: base image index.
+- `base-devel-2026-03`: base-devel image index.
+
+Each architecture builds independently (`fail-fast: false`). Successful complete
+base/base-devel pairs are published even when another architecture fails.
+The workflow remains visibly failed for a failed build; its publication job can
+still succeed. No successful pairs means no new release.
+
+Monthly tags are mutable, additive release buckets backed by signed immutable
+`base-<commit>-<run>-<attempt>` and `base-devel-<commit>-<run>-<attempt>` revisions.
+Consumers requiring a frozen release should pin the digest.
+
+To add missing platforms, dispatch **Build and publish Arch images** from `main`:
+
+```sh
+gh workflow run publish.yml --ref main \
+  -f architectures=armv7h \
+  -f release_month=2026-03 \
+  -f refresh=false
+```
+
+This preserves March's existing platform digests and adds successful missing
+ones. Set `refresh=true` only to replace already-present architectures too.
+Pushes/scheduled builds refresh successful architectures in their current month;
+failed architectures never remove previously published platforms.
+Backfilling an older month does not roll `base`/`base-devel` backwards.
+A March backfill built in April uses April's available rolling packages, not a
+historical March repository snapshot. Summaries show included and missing platforms.
+Aliases cannot move atomically; use immutable revision tags for a consistent pair.
+If alias updates were interrupted, retry the relevant complete architecture pairs
+with a new run/attempt; immutable tags are never overwritten.
+
+**ARMv7 runner:** provision an isolated native `armv7l` Linux runner with Docker,
+GnuPG and Python 3.11+, labeled `self-hosted`, `Linux`, `arch-images-armv7`.
+Set repository variable `ARCH_IMAGES_ARMV7_ENABLED=true` to include it in `all`.
+Without that variable, default builds use aarch64 only; explicitly requesting
+`armv7h` still selects its runner. Never expose a persistent secret-bearing host
+or run PR builds on that runner.
+
+**First publication:** GitHub may initially create the GHCR packages as private.
+Set both `archlinux` and `archlinuxarm` package visibility to **Public** in GitHub package
 settings. The workflow checks anonymous manifest access and fails that final
 check until public visibility is established. Re-running must not overwrite
 an existing immutable tag.

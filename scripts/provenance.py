@@ -15,7 +15,7 @@ workflow = f"https://github.com/{repository}/.github/workflows/publish.yml@refs/
 value = {
     "buildDefinition": {
         "buildType": f"https://github.com/{repository}/blob/{commit}/SPEC.md",
-        "externalParameters": {"platform": "linux/arm64", "variant": variant},
+        "externalParameters": {"platform": record["platform"], "variant": variant},
         "internalParameters": {"upstreamVerification": record},
         "resolvedDependencies": [
             {"uri": f"git+https://github.com/{repository}@{commit}", "digest": {"gitCommit": commit}},

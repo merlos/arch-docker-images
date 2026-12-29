@@ -1,7 +1,10 @@
 #!/bin/bash
 set -euo pipefail
-[[ $(uname -m) == aarch64 ]] || { echo 'Native aarch64 Linux host required.' >&2; exit 1; }
-[[ $# == 2 && ( $2 == base || $2 == base-devel ) ]] || exit 2
+[[ ( $# == 2 || $# == 3 ) && ( $2 == base || $2 == base-devel ) ]] || exit 2
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+architecture=${3:-aarch64}
+host=$(python3 -c 'import sys; sys.path.insert(0,sys.argv[1]); from architectures import target; print(target(sys.argv[2])["host"])' "$root/scripts" "$architecture")
+[[ $(uname -m) == "$host" ]] || { echo "Native $host Linux host required." >&2; exit 1; }
 image=$1
 variant=$2
 state=$(mktemp -d)
@@ -23,9 +26,10 @@ docker run --rm -i --cidfile "$state/cid" --cap-drop=ALL \
   # Foreground command starts only after the image entrypoint has initialized
   # trust, avoiding a race between detached startup and docker exec.
   variant=$1
-  test "$(uname -m)" = aarch64
+  source /usr/share/arch-docker-images/target.env
+  test "$(uname -m)" = "$EXPECTED_HOST"
   source /etc/makepkg.conf
-  test "$CARCH" = aarch64
+  test "$CARCH" = "$EXPECTED_CARCH"
   grep -qx "SigLevel = Required TrustedOnly DatabaseOptional" /etc/pacman.conf
   grep -qx "LocalFileSigLevel = Required TrustedOnly" /etc/pacman.conf
   grep -qx "RemoteFileSigLevel = Required TrustedOnly" /etc/pacman.conf
@@ -41,7 +45,7 @@ pkgname=arch-image-smoke
 pkgver=1
 pkgrel=1
 pkgdesc='Disposable image smoke fixture'
-arch=('aarch64')
+arch=('any')
 license=('MIT')
 package() {
   install -d "$pkgdir/usr/share/arch-image-smoke"
@@ -49,7 +53,7 @@ package() {
 }
 PKGBUILD
     runuser -u builder -- bash -euc 'cd /build && makepkg --noconfirm --cleanbuild'
-    fixture="/build/arch-image-smoke-1-1-aarch64${PKGEXT}"
+    fixture="/build/arch-image-smoke-1-1-any${PKGEXT}"
     test -f "$fixture" || {
       echo 'Expected fixture archive missing:' >&2
       ls -l /build >&2
