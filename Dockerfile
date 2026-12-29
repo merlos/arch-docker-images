@@ -4,10 +4,11 @@ ADD rootfs.tar.gz /
 COPY upstream.asc provenance.json /usr/share/arch-docker-images/
 COPY entrypoint.sh /usr/local/bin/arch-image-entrypoint
 COPY setup.sh /usr/local/bin/arch-image-setup
+COPY target.env /usr/share/arch-docker-images/target.env
 RUN ["/bin/bash", "/usr/local/bin/arch-image-setup", "base"]
 ENV LANG=C.UTF-8
 LABEL org.opencontainers.image.title="Arch Linux ARM" \
-      org.opencontainers.image.description="Project-maintained linux/arm64 image from a verified upstream rootfs" \
+      org.opencontainers.image.description="Project-maintained image from a verified upstream rootfs" \
       org.opencontainers.image.source="https://github.com/merlos/arch-docker-images"
 ENTRYPOINT ["/usr/local/bin/arch-image-entrypoint"]
 CMD ["/bin/bash"]

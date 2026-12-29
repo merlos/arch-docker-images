@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import sys
+from architectures import target
 
 FILES = ("base.tar.gz", "base.id", "base-devel.tar.gz", "base-devel.id", "provenance.json")
 
@@ -21,9 +22,16 @@ def check_metadata(directory):
         if not re.fullmatch(r"sha256:[a-f0-9]{64}\n", (directory / f"{variant}.id").read_text()):
             raise RuntimeError("invalid exported image ID")
     value = json.loads((directory / "provenance.json").read_text())
-    if (value["schema_version"] != 1 or value["platform"] != "linux/arm64"
-            or value["signer_primary_fingerprint"] != "68B3537F39A313B3E574D06777193F152BDBE6A6"):
+    architecture = value.get("architecture", "aarch64")
+    selected = target(architecture)
+    if (value["schema_version"] != 1 or value["platform"] != selected["platform"]
+            or value["signer_primary_fingerprint"] != selected["fingerprint"]):
         raise RuntimeError("invalid rootfs provenance identity")
+    if "architecture" in value:
+        if (value["distribution"] != selected["distribution"]
+                or value["rootfs_url"] != selected["rootfs_url"]
+                or value["signature_url"] != selected["rootfs_url"] + ".sig"):
+            raise RuntimeError("invalid upstream provenance source")
     for field in ("rootfs_sha256", "signature_sha256", "public_key_sha256", "sanitized_rootfs_sha256"):
         if not re.fullmatch(r"[a-f0-9]{64}", value[field]):
             raise RuntimeError("invalid rootfs provenance digest")

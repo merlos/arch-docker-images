@@ -1,16 +1,35 @@
-# Arch Linux ARM Docker images
+# Arch-family Docker images
 
 ## Scope
 
-Publish generic `linux/arm64` userspace images to
-`ghcr.io/merlos/archlinuxarm`: `base` and `base-devel`. No ARMv7, amd64,
-device-specific kernels, boot images, emulation or Snapdragon-specific variants.
+Publish generic userspace images to `ghcr.io/merlos/archlinux`: `base` and
+`base-devel`, with ARM-only compatibility publication to
+`ghcr.io/merlos/archlinuxarm`. No device-specific kernels, boot images,
+emulation or Snapdragon-specific variants.
 These are project-maintained images, not Docker Official Images or upstream
 Arch Linux ARM-maintained containers.
 
+`scripts/architectures.py` is the reviewed target catalog:
+
+| Architecture | Platform | Distribution | Enablement |
+| --- | --- | --- | --- |
+| x86_64 | linux/amd64 | Arch Linux | Gated: bootstrap signer and package-keyring review |
+| aarch64 | linux/arm64 | Arch Linux ARM | Enabled, GitHub native ARM runner |
+| armv7h | linux/arm/v7 | Arch Linux ARM | Supported adapter; opt-in native ARMv7 runner |
+| riscv64 | linux/riscv64 | Arch Linux RISC-V | Gated: no reviewed signed rootfs, package trust and runner |
+| powerpc64le | linux/ppc64le | Arch POWER | Gated: signed ISO adapter, signer/package trust and runner |
+
+Set repository variable `ARCH_IMAGES_ARMV7_ENABLED=true` only after provisioning
+an isolated native runner labeled `self-hosted`, `Linux`, `arch-images-armv7`.
+Without it, `all` selects aarch64 only; explicit `armv7h` dispatch still selects
+that runner. Never schedule untrusted PR builds on self-hosted runners.
+New signing identities require explicit human review and vendored public keys.
+Do not claim the three gated platforms are supported.
+
 ## Upstream trust
 
-Use the generic `ArchLinuxARM-aarch64-latest.tar.gz` rootfs and detached signature.
+Use generic `ArchLinuxARM-aarch64-latest.tar.gz` or
+`ArchLinuxARM-armv7-latest.tar.gz` rootfs archives and detached signatures.
 Download through valid HTTPS from the official mirror
 `https://ca.us.mirror.archlinuxarm.org/os/`; never follow redirects to another
 origin or HTTP. The upstream `os.archlinuxarm.org` hostname currently fails TLS
@@ -38,7 +57,9 @@ SHA-256, source URLs, signer and verification time as provenance.
 
 ## Images
 
-Build natively on aarch64 from `scratch` and the verified rootfs. Preserve
+Build natively on the selected host (`aarch64` or `armv7l`) from `scratch` and the
+verified rootfs. Verify the selected package architecture (`aarch64` or `armv7h`).
+Preserve
 package signing with `Required TrustedOnly DatabaseOptional`; upstream package
 databases are unsigned. Require trusted signatures for local and remote packages.
 Authenticate the upstream package signer directly using the same reviewed key,
@@ -58,24 +79,59 @@ the pinned upstream signer; non-root entrypoints do not mutate the keyring.
 Custom trust is not reset on container restart. Command defaults to bash.
 
 Smoke tests use disposable containers without credentials, host homes, Docker
-sockets or privileged mode. Confirm userspace aarch64, signature configuration,
+sockets or privileged mode. Confirm selected architecture, signature configuration,
 signed dependency installation, non-root makepkg on a fixture, and rejection of
 unsigned packages. Native tests are required before publication.
 
 ## Publication
 
-Only this repository's main branch can publish, on push or explicit dispatch.
+Only this repository's main branch can publish, on push, explicit dispatch or
+monthly schedule (`17 6 1 * *`, first day at 06:17 UTC). GitHub schedules may be
+delayed. Resolve the release month once in workflow preparation, not separately
+in each build or publication step.
 PRs perform offline tests only. Build/test jobs have contents-read permission,
 no registry credentials, and export tested Docker archives plus checksums and
-provenance. A separate publication job verifies checksums before loading/tagging;
+provenance per architecture. The matrix uses `fail-fast: false`; failures remain
+visible but do not cancel other architectures. Only upload artifacts once both
+variants pass. A separate publication job runs after partial build failure and
+verifies every available artifact before registry authentication/loading/tagging;
 it does not execute images. Only that job has packages-write/OIDC permissions.
-Pin all external actions. Publish non-overwriting commit/run/attempt-specific variant
-tags, then convenience `base`/`base-devel` tags. Publish keyless signatures and
-SLSA v1 provenance for immutable digests.
+No available complete artifact means no publication. Corrupt artifacts fail
+closed rather than being silently omitted.
 
-GHCR packages must be public for anonymous consumption; initial visibility may
+Pin all external actions. Publish non-overwriting
+`<variant>-<architecture>-<commit>-<run>-<attempt>` child tags and
+`<variant>-<commit>-<run>-<attempt>` index revision tags. Publish keyless signatures
+and SLSA v1 provenance for child and index digests; index provenance references
+each included child digest, whose own provenance retains actual upstream inputs
+and verification time.
+
+Monthly aliases are `<variant>-YYYY-MM`; bare `YYYY-MM` aliases the base index.
+They may contain a partial platform set. A manual dispatch accepts
+`architectures` (comma-separated names or `all`), `release_month` (YYYY-MM, blank
+uses UTC month), and `refresh` (false by default). Backfills merge new platforms
+with existing monthly platform digests, preserving existing digests unless
+explicitly refreshed. Pushes and scheduled builds refresh successful platforms
+in their month but retain previous platform digests for failed architectures.
+Never silently remove a platform. Verify signatures on existing monthly indexes
+and retained child digests before merging. Both variant platform sets must match.
+
+Serialize publication across runs, read current indexes inside that serialized
+job, and sign/attest both immutable revisions before moving monthly aliases.
+Update `base`/`base-devel` only if the release is not older than either existing
+latest release month. For unannotated legacy latest tags, only current/future
+months may migrate them. Historical backfills do not roll latest backwards.
+Registry aliases cannot be updated atomically; immutable revision tags identify
+a consistent pair. A partially updated monthly pair may be repaired by a retry
+that supplies the missing complete architecture pairs; never overwrite immutable
+tags or discard existing platforms to repair it.
+Monthly aliases are release buckets, not historical package snapshots: a
+March backfill built in April contains the packages available when it was built.
+
+Both GHCR packages must be public for anonymous consumption; initial visibility may
 need manual adjustment in GitHub package settings. Check anonymous manifest
 access, never report public availability without success.
-Consumers should pin digests and verify signatures/provenance. Rolling rootfs
+Workflow summaries list included and missing/gated platforms. Consumers should
+pin digests or immutable revision tags and verify signatures/provenance. Rolling rootfs
 URLs and package repositories mean repeatable image bytes are not guaranteed.
 No automatic change to caur or its managed repositories belongs to this project.

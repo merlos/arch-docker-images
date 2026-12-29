@@ -6,11 +6,13 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
 
 
 def module(name):
@@ -165,7 +167,7 @@ class Handoff(unittest.TestCase):
 class Workflow(unittest.TestCase):
     def test_fixture_uses_upstream_package_extension(self):
         smoke = (ROOT / "scripts/smoke.sh").read_text()
-        self.assertIn('fixture="/build/arch-image-smoke-1-1-aarch64${PKGEXT}"', smoke)
+        self.assertIn('fixture="/build/arch-image-smoke-1-1-any${PKGEXT}"', smoke)
         self.assertIn('pacman -U --noconfirm "$fixture"', smoke)
         self.assertNotIn(".pkg.tar.zst", smoke)
 
@@ -173,10 +175,12 @@ class Workflow(unittest.TestCase):
         text = (ROOT / ".github/workflows/publish.yml").read_text()
         build = text.split("  build:\n", 1)[1].split("  publish:\n", 1)[0]
         publish = text.split("  publish:\n", 1)[1]
-        self.assertIn("runs-on: ubuntu-24.04-arm", build)
+        self.assertIn("runs-on: ${{ matrix.runner }}", build)
+        self.assertIn("fail-fast: false", build)
         self.assertNotIn("secrets.", build)
         self.assertNotIn("packages: write", build)
-        self.assertIn("needs: build", publish)
+        self.assertIn("needs: [prepare, build]", publish)
+        self.assertIn("always() && !cancelled()", publish)
         for section in (build, publish):
             self.assertIn("github.ref == 'refs/heads/main'", section)
             self.assertIn("github.repository == 'merlos/arch-docker-images'", section)
@@ -184,11 +188,11 @@ class Workflow(unittest.TestCase):
         actions = re.findall(r"uses: ([^\s]+)", text)
         self.assertTrue(actions)
         self.assertTrue(all(re.fullmatch(r"[^@]+@[a-f0-9]{40}", action) for action in actions))
-        publisher = (ROOT / "scripts/publish.sh").read_text()
+        publisher = (ROOT / "scripts/publish.py").read_text()
         self.assertNotIn("docker run", publisher)
         self.assertNotIn("docker exec", publisher)
-        self.assertIn("cosign sign --yes", publisher)
-        self.assertIn("cosign attest --yes", publisher)
+        self.assertIn('"cosign", "sign", "--yes"', publisher)
+        self.assertIn('"cosign", "attest", "--yes"', publisher)
         self.assertIn("Refusing to overwrite", publisher)
 
     def test_images_have_no_third_party_base_or_emulation(self):

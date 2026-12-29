@@ -15,11 +15,9 @@ import tarfile
 import tempfile
 import urllib.parse
 import urllib.request
+from architectures import FINGERPRINT, MIRROR, TARGETS, target
 
 ROOT = Path(__file__).resolve().parents[1]
-FINGERPRINT = "68B3537F39A313B3E574D06777193F152BDBE6A6"
-MIRROR = "https://ca.us.mirror.archlinuxarm.org"
-ROOTFS_URL = MIRROR + "/os/ArchLinuxARM-aarch64-latest.tar.gz"
 MAX_DOWNLOAD = 2 * 1024**3
 MAX_EXPANDED = 8 * 1024**3
 MAX_ENTRIES = 500_000
@@ -200,9 +198,12 @@ def sanitize(source, destination):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True, help="new output directory")
+    parser.add_argument("--architecture", choices=TARGETS, default="aarch64")
     args = parser.parse_args()
+    selected = target(args.architecture)
+    rootfs_url = selected["rootfs_url"]
     args.output.mkdir(mode=0o700)
-    key = ROOT / "keys/archlinuxarm.asc"
+    key = ROOT / selected["key"]
     with tempfile.TemporaryDirectory(prefix="arch-rootfs-", dir=args.output) as temp:
         staging = Path(temp)
         home = staging / "gnupg"
@@ -211,8 +212,8 @@ def main():
         gpg(home, "--import", str(key))
         original, signature = staging / "upstream.tar.gz", staging / "upstream.tar.gz.sig"
         print("Downloading upstream rootfs and detached signature over verified HTTPS...", flush=True)
-        sig_digest, _ = download(ROOTFS_URL + ".sig", signature, 64 * 1024)
-        digest, size = download(ROOTFS_URL, original, MAX_DOWNLOAD)
+        sig_digest, _ = download(rootfs_url + ".sig", signature, 64 * 1024)
+        digest, size = download(rootfs_url, original, MAX_DOWNLOAD)
         validate_signature_status(gpg(home, "--status-fd", "1", "--verify", str(signature), str(original)))
         print("Upstream signature verified; sanitizing the rootfs without host extraction...", flush=True)
         sanitized = args.output / "rootfs.tar.gz"
@@ -220,8 +221,9 @@ def main():
         with sanitized.open("rb") as stream:
             sanitized_digest = hashlib.file_digest(stream, "sha256").hexdigest()
         record = {
-            "schema_version": 1, "platform": "linux/arm64",
-            "rootfs_url": ROOTFS_URL, "signature_url": ROOTFS_URL + ".sig",
+            "schema_version": 1, "platform": selected["platform"],
+            "architecture": args.architecture, "distribution": selected["distribution"],
+            "rootfs_url": rootfs_url, "signature_url": rootfs_url + ".sig",
             "signer_primary_fingerprint": FINGERPRINT,
             "rootfs_sha256": digest, "rootfs_bytes": size, "signature_sha256": sig_digest,
             "public_key_sha256": hashlib.sha256(key.read_bytes()).hexdigest(),

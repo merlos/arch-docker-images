@@ -1,0 +1,307 @@
+"""Offline release-policy tests. No containers, registry writes or host recipes."""
+from contextlib import redirect_stdout
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import architectures
+import artifacts
+import publish
+
+D1 = "sha256:" + "a" * 64
+D2 = "sha256:" + "b" * 64
+
+
+def index(members, month="2026-03"):
+    descriptors = []
+    for name, digest in members.items():
+        parts = name.split("/")
+        platform = {"os": parts[0], "architecture": parts[1]}
+        if len(parts) == 3:
+            platform["variant"] = parts[2]
+        descriptors.append({"platform": platform, "digest": digest})
+    return {"mediaType": "application/vnd.oci.image.index.v1+json",
+            "manifests": descriptors,
+            "annotations": {publish.MONTH_ANNOTATION: month}}
+
+
+class Catalog(unittest.TestCase):
+    def test_available_runner_selection_and_gates(self):
+        self.assertEqual(architectures.plan("all", "2026-03")["matrix"]["include"],
+                         [{"architecture": "aarch64", "runner": "ubuntu-24.04-arm"}])
+        self.assertEqual(len(architectures.plan("all", "2026-03", enable_armv7=True)
+                             ["matrix"]["include"]), 2)
+        self.assertEqual(architectures.target("armv7h")["platform"], "linux/arm/v7")
+        for name in ("x86_64", "riscv64", "powerpc64le"):
+            with self.subTest(name=name), self.assertRaises(RuntimeError):
+                architectures.plan(name, "2026-03")
+        with self.assertRaises(ValueError):
+            architectures.plan("aarch64,aarch64", "2026-03")
+
+    def test_month_validation(self):
+        for value in ("2026-00", "2026-13", "26-03", "2026-3", "2026-03\n", "0000-03"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                architectures.release_month(value)
+
+    def test_target_environment_included_in_context(self):
+        self.assertIn("!target.env", (ROOT / ".dockerignore").read_text())
+        self.assertIn("COPY target.env", (ROOT / "Dockerfile").read_text())
+
+
+class ReleasePolicy(unittest.TestCase):
+    def test_additive_backfill_and_explicit_refresh(self):
+        old = {"linux/arm64": D1}
+        incoming = {"linux/arm64": D2, "linux/arm/v7": D2}
+        self.assertEqual(publish.merge_members(old, incoming),
+                         {"linux/arm64": D1, "linux/arm/v7": D2})
+        self.assertEqual(publish.merge_members(old, incoming, True), incoming)
+        self.assertEqual(publish.merge_members(old, {}), old)
+
+    def test_platform_validation(self):
+        members = {"linux/arm64": D1, "linux/arm/v7": D2}
+        self.assertEqual(publish.index_members(index(members)), members)
+        explicit_v8 = index({"linux/arm64/v8": D1})
+        self.assertEqual(publish.index_members(explicit_v8), {"linux/arm64": D1})
+        bad = [
+            index({}), index({"linux/amd64": D1}),
+            index({"linux/arm": D1}), index({"linux/arm64": "bad"}),
+            {"mediaType": "application/vnd.oci.image.manifest.v1+json"},
+        ]
+        duplicate = index({"linux/arm64": D1})
+        duplicate["manifests"] *= 2
+        bad.append(duplicate)
+        for value in bad:
+            with self.subTest(value=value), self.assertRaises((RuntimeError, KeyError)):
+                publish.index_members(value)
+
+    def test_historical_backfill_never_moves_latest(self):
+        self.assertFalse(publish.latest_allowed(index({"linux/arm64": D1}, "2026-04"),
+                                               "2026-03", "2026-04"))
+        self.assertTrue(publish.latest_allowed(index({"linux/arm64": D1}, "2026-03"),
+                                              "2026-03", "2026-04"))
+        self.assertFalse(publish.latest_allowed({}, "2026-03", "2026-04"))
+        self.assertTrue(publish.latest_allowed({}, "2026-04", "2026-04"))
+
+    def test_registry_absence_fails_closed(self):
+        for error, absent in (
+            ("ERROR: manifest unknown", True),
+            ("ERROR: image: not found", True),
+            ("ERROR: unauthorized: manifest unknown", False),
+            ("ERROR: TLS connection failed", False),
+            ("ERROR: 404 page not found", False),
+            ("ERROR: executable not found", False),
+        ):
+            result = subprocess.CompletedProcess([], 1, "", error)
+            with self.subTest(error=error), patch.object(publish.subprocess, "run", return_value=result):
+                if absent:
+                    self.assertIsNone(publish.read_manifest("example"))
+                else:
+                    with self.assertRaises(RuntimeError):
+                        publish.read_manifest("example")
+
+    def test_immutable_preflight(self):
+        with patch.object(publish, "read_manifest", return_value=index({"linux/arm64": D1})):
+            with self.assertRaisesRegex(RuntimeError, "Refusing to overwrite"):
+                publish.immutable_absent("example")
+
+    def test_index_create_validates_registry_result(self):
+        with patch.object(publish, "run"), patch.object(publish, "manifest_digest", return_value=D1):
+            with patch.object(publish, "read_manifest", return_value=index({"linux/arm/v7": D2})):
+                with self.assertRaises(RuntimeError):
+                    publish.create_index("example:revision", "example", {"linux/arm64": D1}, "2026-03")
+
+    def test_index_provenance_references_each_child(self):
+        with patch.dict(publish.os.environ, {"GITHUB_SHA": "a" * 40, "GITHUB_RUN_ID": "123"}):
+            value = publish.index_predicate("example", "base", "2026-03",
+                                            {"linux/arm64": D1, "linux/arm/v7": D2}, "revision")
+        dependencies = value["buildDefinition"]["resolvedDependencies"]
+        self.assertEqual({d["uri"] for d in dependencies}, {"example@" + D1, "example@" + D2})
+
+    def test_child_publication_checks_tested_config_before_signing(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            (directory / "base.id").write_text(D1 + "\n")
+            (directory / "provenance.json").write_text("{}")
+
+            def command(*args):
+                if args[:3] == ("docker", "image", "inspect"):
+                    return json.dumps([{"Os": "linux", "Architecture": "arm64", "Id": D1}])
+                if args[0] == "python3":
+                    return "{}"
+                return ""
+
+            with patch.object(publish, "immutable_absent"), \
+                    patch.object(publish, "run", side_effect=command), \
+                    patch.object(publish, "manifest_digest", return_value=D2), \
+                    patch.object(publish, "read_manifest", return_value={"config": {"digest": D1}}), \
+                    patch.object(publish, "sign_and_attest") as sign:
+                self.assertEqual(publish.publish_child("example", "aarch64", "base",
+                                                      directory, "revision", directory), D2)
+                sign.assert_called_once()
+            with patch.object(publish, "immutable_absent"), \
+                    patch.object(publish, "run", side_effect=command), \
+                    patch.object(publish, "manifest_digest", return_value=D2), \
+                    patch.object(publish, "read_manifest", return_value={"config": {"digest": D2}}), \
+                    patch.object(publish, "sign_and_attest") as sign:
+                with self.assertRaisesRegex(RuntimeError, "tested image configuration"):
+                    publish.publish_child("example", "aarch64", "base", directory, "revision", directory)
+                sign.assert_not_called()
+
+
+class Publisher(unittest.TestCase):
+    """Exercise publication ordering/merging with in-memory registry doubles."""
+    def exercise(self, refresh=False, latest_month="2026-04", fail_sign=False, first=False):
+        image = "example"
+        new_base = "sha256:" + "c" * 64
+        new_devel = "sha256:" + "d" * 64
+        registry = {
+            f"{image}:base-2026-03": index({"linux/arm64": D1}),
+            f"{image}:base-devel-2026-03": index({"linux/arm64": D2}),
+            f"{image}@{D1}": index({"linux/arm64": D1}),
+            f"{image}@{D2}": index({"linux/arm64": D2}),
+            f"{image}:base": index({"linux/arm64": D1}, latest_month),
+            f"{image}:base-devel": index({"linux/arm64": D2}, latest_month),
+        }
+        aliases = {f"{image}:base-2026-03": D1, f"{image}:base-devel-2026-03": D2}
+        if first:
+            del registry[f"{image}:base-2026-03"]
+            del registry[f"{image}:base-devel-2026-03"]
+        events = []
+        created = {}
+
+        def read(reference):
+            return registry.get(reference)
+
+        def digest(reference):
+            return aliases[reference]
+
+        def child(*args):
+            events.append(("child", args[1], args[2]))
+            return D2
+
+        def create(reference, repo, members, month):
+            created[reference] = dict(members)
+            variant = "base-devel" if ":base-devel-" in reference else "base"
+            value = new_devel if variant == "base-devel" else new_base
+            pinned = repo + "@" + value
+            registry[pinned] = index(members, month)
+            return pinned
+
+        def sign(reference, predicate, work, name):
+            events.append(("sign", name))
+            if fail_sign and name == "base-devel-index":
+                raise RuntimeError("simulated signature failure")
+
+        def command(*args):
+            events.append(("command", args))
+            if args[:4] == ("docker", "buildx", "imagetools", "create"):
+                alias = args[args.index("--tag") + 1]
+                pinned = args[-1]
+                registry[alias] = registry[pinned]
+                aliases[alias] = pinned.split("@")[1]
+            return ""
+
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(publish, "read_manifest", side_effect=read), \
+                patch.object(publish, "manifest_digest", side_effect=digest), \
+                patch.object(publish, "verify_signature") as verify, \
+                patch.object(publish, "publish_child", side_effect=child), \
+                patch.object(publish, "create_index", side_effect=create), \
+                patch.object(publish, "sign_and_attest", side_effect=sign), \
+                patch.object(publish, "run", side_effect=command), \
+                patch.dict(publish.os.environ, {"GITHUB_SHA": "a" * 40, "GITHUB_RUN_ID": "123"}, clear=True), \
+                redirect_stdout(io.StringIO()):
+            if fail_sign:
+                with self.assertRaisesRegex(RuntimeError, "simulated signature"):
+                    publish.publish_repository(image, {"aarch64": Path(temp), "armv7h": Path(temp)},
+                                               "2026-03", refresh, "revision", Path(temp))
+            else:
+                found = {"aarch64": Path(temp)} if first else {"aarch64": Path(temp), "armv7h": Path(temp)}
+                publish.publish_repository(image, found,
+                                           "2026-03", refresh, "revision", Path(temp))
+            self.assertEqual(verify.call_count, 0 if first else 4)
+        return created, events, registry
+
+    def test_partial_backfill_keeps_previous_children_and_latest(self):
+        created, events, registry = self.exercise()
+        self.assertEqual(created["example:base-revision"], {"linux/arm64": D1, "linux/arm/v7": D2})
+        self.assertEqual(created["example:base-devel-revision"], {"linux/arm64": D2, "linux/arm/v7": D2})
+        children = [event for event in events if event[0] == "child"]
+        self.assertEqual(children, [("child", "armv7h", "base"), ("child", "armv7h", "base-devel")])
+        self.assertEqual(registry["example:base"]["annotations"][publish.MONTH_ANNOTATION], "2026-04")
+        self.assertEqual(publish.index_members(registry["example:2026-03"]),
+                         {"linux/arm64": D1, "linux/arm/v7": D2})
+        first_alias = next(i for i, event in enumerate(events) if event[0] == "command")
+        self.assertTrue(all(events.index(("sign", name)) < first_alias
+                            for name in ("base-index", "base-devel-index")))
+
+    def test_explicit_refresh_and_current_release_update_latest(self):
+        created, events, registry = self.exercise(refresh=True, latest_month="2026-03")
+        self.assertEqual(created["example:base-revision"]["linux/arm64"], D2)
+        self.assertEqual(publish.index_members(registry["example:base"]),
+                         {"linux/arm64": D2, "linux/arm/v7": D2})
+        self.assertEqual(len([event for event in events if event[0] == "child"]), 4)
+
+    def test_signature_failure_moves_no_aliases(self):
+        _, events, registry = self.exercise(fail_sign=True)
+        self.assertFalse(any(event[0] == "command" for event in events))
+        self.assertEqual(publish.index_members(registry["example:base-2026-03"]), {"linux/arm64": D1})
+
+    def test_first_partial_release_contains_only_successful_architecture(self):
+        created, _, registry = self.exercise(first=True)
+        self.assertEqual(created["example:base-revision"], {"linux/arm64": D2})
+        self.assertEqual(publish.index_members(registry["example:base-devel-2026-03"]), {"linux/arm64": D2})
+
+
+class PartialArtifacts(unittest.TestCase):
+    def fixture(self, root, name="aarch64"):
+        directory = root / f"tested-images-{name}"
+        directory.mkdir()
+        selected = architectures.target(name)
+        for variant in ("base", "base-devel"):
+            (directory / f"{variant}.id").write_text(D1 + "\n")
+            (directory / f"{variant}.tar.gz").write_bytes(b"offline fixture, not a Docker archive")
+        value = {
+            "schema_version": 1, "architecture": name, "distribution": selected["distribution"],
+            "platform": selected["platform"], "rootfs_url": selected["rootfs_url"],
+            "signature_url": selected["rootfs_url"] + ".sig",
+            "signer_primary_fingerprint": selected["fingerprint"],
+            **{field: "a" * 64 for field in ("rootfs_sha256", "signature_sha256",
+                                           "public_key_sha256", "sanitized_rootfs_sha256")},
+        }
+        (directory / "provenance.json").write_text(json.dumps(value))
+        (directory / "checksums.json").write_text(json.dumps(
+            {name: artifacts.digest(directory / name) for name in artifacts.FILES}))
+        return directory
+
+    def test_partial_success_and_no_success(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with self.assertRaisesRegex(RuntimeError, "No architecture passed"):
+                publish.verify_artifacts(root)
+            self.fixture(root)
+            self.assertEqual(set(publish.verify_artifacts(root)), {"aarch64"})
+
+    def test_mislabeled_and_incomplete_artifact_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            directory = self.fixture(root)
+            renamed = root / "tested-images-armv7h"
+            directory.rename(renamed)
+            with self.assertRaises(RuntimeError):
+                publish.verify_artifacts(root)
+            renamed.rename(directory)
+            (directory / "base-devel.tar.gz").unlink()
+            with self.assertRaises(RuntimeError):
+                publish.verify_artifacts(root)
+
+
+if __name__ == "__main__":
+    unittest.main()
