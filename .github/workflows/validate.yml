@@ -62,3 +62,19 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
+
+  armv7-native-compat:
+    name: validate ARMv7 native compatibility (no QEMU)
+    needs: prepare
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Test native ARM32 compatibility without installing an emulator
+        env:
+          BUILD_EXECUTION: native
+        run: |
+          test ! -e /proc/sys/fs/binfmt_misc/qemu-arm
+          scripts/build.sh "$RUNNER_TEMP/armv7-native" armv7h

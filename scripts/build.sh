@@ -10,7 +10,10 @@ case "$execution" in
 esac
 read -r host platform carch < <(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from architectures import target; t=target(sys.argv[2]); print(t["host"],t["platform"],t["carch"])' "$root/scripts" "$architecture")
 if [[ $execution == native ]]; then
-  [[ $(uname -m) == "$host" ]] || { echo "Native $host Linux host required; no local emulation is installed." >&2; exit 1; }
+  [[ $(uname -m) == "$host" || ( $architecture == armv7h && $(uname -m) == aarch64 ) ]] || {
+    echo "Native $host Linux host (or ARM64 with native ARM32 compatibility) required; no local emulation is installed." >&2
+    exit 1
+  }
 else
   [[ $architecture =~ ^(armv7h|riscv64|powerpc64le)$ && $(uname -m) == x86_64 ]] || {
     echo 'Emulated mode requires a reviewed target and an already-configured x86_64 CI runner.' >&2

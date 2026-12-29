@@ -16,8 +16,8 @@ Arch Linux ARM-maintained containers.
 | --- | --- | --- | --- |
 | x86_64 | linux/amd64 | Arch Linux | Enabled, GitHub native x86 runner; both variants passed local native tests |
 | aarch64 | linux/arm64 | Arch Linux ARM | Enabled, GitHub native ARM runner |
-| armv7h | linux/arm/v7 | Arch Linux ARM | Emulated CI by default; opt-in native ARMv7 runner |
-| riscv64 | linux/riscv64 | Arch Linux RISC-V | Signed-package adapter; real emulated acceptance pending |
+| armv7h | linux/arm/v7 | Arch Linux ARM | QEMU user-mode blocked by syscall sandbox; native compatibility trial |
+| riscv64 | linux/riscv64 | Arch Linux RISC-V | Both variants passed real emulated validation CI |
 | powerpc64le | linux/ppc64le | Arch POWER | Signed-package adapter; real emulated acceptance pending |
 
 Set repository variable `ARCH_IMAGES_ARMV7_ENABLED=true` only after provisioning
@@ -93,6 +93,11 @@ not weak historical keyring certifications. Other signers fail closed.
 Schema-2 provenance lists every package and signature URL/digest/signer, discovery
 DB digests, and the sanitized rootfs digest. It never mislabels the assembled
 rootfs as having an upstream detached signature.
+Repository databases may themselves be gzip or Zstandard; detect their magic
+bytes, not their `.db` suffix. Requests identify this project with a User-Agent;
+the ArchPOWER server rejects Python's default agent with HTTP 403.
+Remove incidental trust added by package-keyring hooks before exporting
+signed-package images; startup certifies the pinned signer.
 
 Use an isolated GPG home, strict signature verification and exact signer matching.
 Reject expired/revoked/invalid signatures and keys; never allow weak signatures.
@@ -119,6 +124,13 @@ setup-only exception, never permission to run images/tests privileged or expose
 homes, sockets or credentials to them. Do not install local host emulation.
 Record execution mode in upstream provenance; native hardware acceptance remains
 separate. Emulation does not relax signature/TLS/sandbox requirements.
+Validation run 52543735106 passed AMD64/ARM64 natively and RISC-V under emulation.
+ARMv7 failed because QEMU user-mode cannot apply pacman's syscall filter; never
+disable that filter. A separate validation-only trial on hosted ARM64 tests
+native ARM32 compatibility without registering QEMU. Native local scripts may
+accept an ARM64 host for ARMv7, but Docker must actually execute 32-bit ARM
+userspace and both smoke tests must pass. Word size and package CARCH are checked,
+rather than assuming a native ARM64 kernel reports `armv7l` via uname.
 Preserve
 package signing with `Required TrustedOnly DatabaseOptional`; upstream package
 databases are unsigned. Require trusted signatures for local and remote packages.
@@ -168,6 +180,7 @@ The approved `validation/signed-package-bootstrap` branch runs the separate
 PPC64LE, independent failures, contents-read only, no registry login/publication,
 OIDC or self-hosted runners. The user approved committing/pushing this branch,
 not main or publication. Actual acceptance and download failures must be reported.
+The ARM32 native-compatibility trial is isolated in its own hosted ARM64 job.
 
 A separate main-only `notify` job runs after offline/preparation/build/publication,
 including partial failures. Only it has actions-read/issues-write permission; it

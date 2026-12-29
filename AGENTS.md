@@ -5,6 +5,10 @@ signed upstream root filesystems or individually signed packages. Read `SPEC.md`
 x86_64/aarch64 use rootfs adapters; armv7h uses emulated CI or an opt-in native runner.
 riscv64/powerpc64le use signed-package adapters, not unsigned rootfs or ISO inputs;
 their real build acceptance must be recorded separately from implementation.
+Run 52543735106 passed AMD64/ARM64 native and RISC-V emulated builds/tests.
+ARMv7 QEMU user-mode fails pacman's syscall filter; never disable it. A validation-only
+native ARM32 compatibility trial on ARM64 is permitted without registering emulators.
+ARMv7 checks require 32-bit userspace and correct package CARCH, not kernel uname.
 `all` accounts for all five targets: unavailable targets fail independently on
 hosted runners and notify the owner, without blocking successful publication.
 AMD64/ARM64 use native CI. ARMv7 defaults to emulated CI, with opt-in native testing.
@@ -20,6 +24,8 @@ contents-read only and uses isolated hosted runners.
   every package with the exact approved key, and resolves dependencies from signed
   PKGINFO. Pacman validates versions during the signed in-container transaction.
   Tar payloads are streamed/repacked on the host, never extracted or executed.
+  Detect gzip/Zstandard database bytes; send an identifying project User-Agent
+  (ArchPOWER rejects Python's default). Neither change relaxes TLS or signatures.
 - `tests/`: offline unit/workflow contracts; never execute recipes on the host.
 - `.github/workflows/publish.yml`: read-only build/tests; separate trusted publication.
   A separate main-only notification job has actions-read/issues-write, never registry

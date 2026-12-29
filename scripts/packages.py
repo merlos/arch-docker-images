@@ -29,7 +29,7 @@ def read_database(path, base):
     """Unsigned DBs are discovery hints only; trust comes from signed PKGINFO."""
     result = []
     expanded = count = 0
-    with tarfile.open(path, "r|gz") as archive:
+    with upstream_archive(path) as archive:
         for member in archive:
             count += 1
             expanded += member.size

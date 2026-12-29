@@ -14,8 +14,8 @@ containers maintained by Arch Linux ARM.
 | --- | --- | --- | --- |
 | x86_64 | linux/amd64 | Arch Linux | Enabled; both variants passed local native tests |
 | aarch64 | linux/arm64 | Arch Linux ARM | Enabled |
-| armv7h | linux/arm/v7 | Arch Linux ARM | Emulated CI; optional native runner |
-| riscv64 | linux/riscv64 | Arch Linux RISC-V | Signed-package adapter; emulated acceptance pending |
+| armv7h | linux/arm/v7 | Arch Linux ARM | QEMU syscall-sandbox failure; native compatibility trial pending |
+| riscv64 | linux/riscv64 | Arch Linux RISC-V | Both variants passed real emulated CI |
 | powerpc64le | linux/ppc64le | Arch POWER | Signed-package adapter; emulated acceptance pending |
 
 The goal is all five platforms. `architectures=all` accounts for **every target**:
@@ -198,14 +198,18 @@ of free disk, and exports both tested images. Smoke tests install signed
 dependencies and build a tiny fixture inside disposable containers.
 The default architecture remains aarch64; specify x86_64 on an AMD64 host.
 
-Validation on 2026-12-29: 58 offline tests, shell syntax and workflow YAML parsing
+Validation on 2026-12-29: 60 offline tests, shell syntax and workflow YAML parsing
 passed after adding the signed-package adapters. Both AMD64 variants previously
 passed a real local native build, signed dependency
 installation, non-root fixture build and unsigned-package rejection, and the
-exported artifact checksums/metadata verified. Updated ARM64 and emulated ARMv7
-builds were not run locally; no new GHCR publication or live failure issue was
-performed. The updated adapters and BuildKit package mount still require real
-workflow acceptance. The separate validation-branch workflow has read-only
+exported artifact checksums/metadata verified. Validation run
+[52543735106](https://github.com/merlos/arch-docker-images/actions/runs/52543735106)
+passed updated AMD64/ARM64 native and RISC-V emulated builds, both variants and
+their runtime smoke tests. ARMv7 failed pacman's syscall sandbox under QEMU;
+PPC64LE failed repository downloads. Follow-up changes identify the project in
+HTTP requests, support Zstandard databases, and trial native ARM32 on ARM64.
+Those changes need fresh acceptance. No new GHCR publication or live failure
+issue was performed. The separate validation-branch workflow has read-only
 permissions and never publishes images.
 
 ## Publication and maintenance
@@ -267,11 +271,17 @@ Without that variable, ARMv7 builds and tests under QEMU on a hosted AMD64 runne
 including when explicitly requested. Never expose a persistent secret-bearing host
 or run PR builds on that runner.
 
-**Pending acceptance (2026-12-29):** RISC-V/PPC64LE now have reviewed signing
-identities and signed-package bootstrap adapters, avoiding unsigned rootfs and
-ISO conversion. Real emulated builds and runtime tests must still pass.
-PPC64LE repository downloads returned HTTP 403 from the local development network;
-hosted-runner access must be checked. A readable listing is not download acceptance.
+**Pending acceptance (2026-12-29):** PPC64LE has a reviewed signed-package
+bootstrap adapter, avoiding ISO conversion. Its server rejected Python's default
+User-Agent on both local and hosted networks; an identifying project agent works
+locally, and its Zstandard databases are now supported. Fresh hosted tests are needed.
+The `filesystem` package uses legacy signing identity
+`8D3D6CE8D4F0625F4D7109022205B7A06C2656A3`; it is currently rejected because only
+the current ArchPOWER key is approved. The upstream keyring package was verified
+with that approved current key and contains renewed legacy key material, but
+adding further trusted identities still requires explicit review.
+ARMv7's QEMU syscall-sandbox failure is not bypassed; a hosted ARM64 native ARM32
+compatibility trial runs separately without registering emulators.
 Never substitute unsigned inputs to make a release appear complete.
 
 **First publication:** GitHub may initially create the GHCR packages as private.

@@ -42,7 +42,10 @@ def download(url, destination, limit, origin=MIRROR):
         raise RuntimeError("upstream URL must use the reviewed HTTPS mirror")
     digest, size = hashlib.sha256(), 0
     opener = urllib.request.build_opener(StrictRedirect(origin))
-    request = urllib.request.Request(url, headers={"Accept-Encoding": "identity", "Cache-Control": "no-cache"})
+    request = urllib.request.Request(url, headers={
+        "Accept-Encoding": "identity", "Cache-Control": "no-cache",
+        "User-Agent": "arch-docker-images/1.0 (+https://github.com/merlos/arch-docker-images)",
+    })
     with opener.open(request, timeout=120) as response, destination.open("xb") as output:
         if response.headers.get("Content-Encoding", "identity") != "identity":
             raise RuntimeError("unexpected upstream content encoding")
@@ -132,7 +135,9 @@ def removed(name):
 
 @contextmanager
 def upstream_archive(source):
-    if not str(source).endswith(".zst"):
+    with Path(source).open("rb") as stream:
+        zstandard = stream.read(4) == b"\x28\xb5\x2f\xfd"
+    if not zstandard:
         with tarfile.open(source, "r|gz") as archive:
             yield archive
         return

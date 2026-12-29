@@ -2,7 +2,11 @@
 # Runs only during a trusted Docker image build, never on the host.
 set -euo pipefail
 source /usr/share/arch-docker-images/target.env
-[[ $(uname -m) == "$EXPECTED_HOST" ]]
+if [[ $EXPECTED_CARCH == armv7h ]]; then
+  [[ $(getconf LONG_BIT) == 32 ]]
+else
+  [[ $(uname -m) == "$EXPECTED_HOST" ]]
+fi
 case "${1:-}" in
   base|base-devel) ;;
   *) exit 2 ;;
@@ -80,5 +84,10 @@ rm -f /var/lib/dbus/machine-id
 gpgconf --homedir /etc/pacman.d/gnupg --kill all >/dev/null 2>&1
 rm -rf /etc/pacman.d/gnupg/private-keys-v1.d /etc/pacman.d/gnupg/openpgp-revocs.d
 rm -f /etc/pacman.d/gnupg/random_seed
+if [[ ${BOOTSTRAP_METHOD:-rootfs} == signed-packages ]]; then
+  # Keyring package hooks may add other upstream identities during construction.
+  # Export none of that incidental trust; startup certifies the approved signer.
+  rm -rf /etc/pacman.d/gnupg
+fi
 rm -rf /root/.gnupg
 find /var/cache/pacman/pkg -maxdepth 1 -type f -delete

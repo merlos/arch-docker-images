@@ -2,6 +2,8 @@
 import gzip
 import io
 import json
+import shutil
+import subprocess
 from pathlib import Path
 import sys
 import tarfile
@@ -52,6 +54,28 @@ class PackageBootstrap(unittest.TestCase):
                 else:
                     with self.assertRaises(RuntimeError):
                         packages.read_database(path, "https://example.org/core")
+
+    @unittest.skipUnless(shutil.which("zstd"), "zstd required for offline codec fixture")
+    def test_zstandard_database_is_detected_without_filename_extension(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            archive(root / "input.gz", [("base-1/desc",
+                b"%NAME%\nbase\n\n%FILENAME%\nbase.pkg.tar.zst\n")])
+            payload = gzip.decompress((root / "input.gz").read_bytes())
+            (root / "base.db").write_bytes(subprocess.check_output(["zstd", "-q", "-c"], input=payload))
+            self.assertEqual(packages.read_database(root / "base.db", "https://example.org")[0]["name"],
+                             "base")
+
+    def test_download_identifies_project_without_weakening_transport(self):
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(fetch.urllib.request, "build_opener") as opener:
+            response = opener.return_value.open.return_value.__enter__.return_value
+            response.headers = {}
+            response.read.side_effect = [b"verified later", b""]
+            fetch.download("https://example.org/file", Path(temp) / "file", 100, "https://example.org")
+            request = opener.return_value.open.call_args.args[0]
+            self.assertIn("arch-docker-images/1.0", request.get_header("User-agent"))
+            self.assertEqual(request.full_url, "https://example.org/file")
 
     def test_signed_metadata_controls_dependencies_and_architecture(self):
         with tempfile.TemporaryDirectory() as temp:
