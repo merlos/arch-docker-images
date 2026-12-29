@@ -16,13 +16,13 @@ Arch Linux ARM-maintained containers.
 | --- | --- | --- | --- |
 | x86_64 | linux/amd64 | Arch Linux | Enabled, GitHub native x86 runner; both variants passed local native tests |
 | aarch64 | linux/arm64 | Arch Linux ARM | Enabled, GitHub native ARM runner |
-| armv7h | linux/arm/v7 | Arch Linux ARM | Blocked: QEMU syscall sandbox; hosted ARM64 lacks ARM32 compatibility |
+| armv7h | linux/arm/v7 | Arch Linux ARM | Full-system emulation implementation; CI acceptance pending; native ARM32 trial passed on one hosted ARM64 |
 | riscv64 | linux/riscv64 | Arch Linux RISC-V | Both variants passed real emulated validation CI |
-| powerpc64le | linux/ppc64le | Arch POWER | Signed-package adapter; real emulated acceptance pending |
+| powerpc64le | linux/ppc64le | Arch POWER | Both variants passed real emulated validation CI |
 
 Set repository variable `ARCH_IMAGES_ARMV7_ENABLED=true` only after provisioning
 an isolated native runner labeled `self-hosted`, `Linux`, `arch-images-armv7`.
-Without it, ARMv7 uses QEMU on an isolated hosted AMD64 runner, including explicit
+Without it, ARMv7 uses full-system QEMU on an isolated hosted AMD64 runner, including explicit
 `armv7h` dispatches. `all` selects all five catalog targets: missing bootstrap/trust
 prerequisites fail independently on hosted runners rather than silently disappearing.
 Never schedule untrusted PR builds on self-hosted runners.
@@ -145,9 +145,38 @@ native ARM32 compatibility without registering QEMU. Native local scripts may
 accept an ARM64 host for ARMv7, but Docker must actually execute 32-bit ARM
 userspace and both smoke tests must pass. Word size and package CARCH are checked,
 rather than assuming a native ARM64 kernel reports `armv7l` via uname.
-The native-compatibility trial in run 52546117045 failed with `exec format error`.
-Do not use hosted ARM64 as an accepted native ARMv7 replacement. A suitable native
-runner or a reviewed full-system emulation implementation is still needed.
+The native-compatibility trial in run 52546117045 failed with `exec format error`,
+but the trial in run 52546872865 passed both variants on its assigned ARM64 host.
+Compatibility is host-dependent, not guaranteed across the hosted runner pool.
+
+The user approved full-system ARMv7 emulation. `scripts/system.sh` is CI-only on
+isolated x86_64 GitHub runners. Build a private helper from the verified AMD64
+bootstrap (`scratch`) and signed Arch packages for QEMU, Docker, cpio, Python and
+e2fsprogs. Never pull a third-party helper base or install emulators on the host.
+Verify `linux-armv7` and `mkinitcpio-busybox` packages against the existing exact
+ARM signer; unsigned repository DBs are only discovery hints. Repack their
+payloads safely and use Docker ADD/COPY for all guest filesystem extraction.
+
+Within the unprivileged helper, construct an ext4 guest disk with `mkfs.ext4 -d`
+and a cpio initramfs containing only verified ARM busybox, kmod, libraries and
+kernel modules. Boot QEMU `virt`, Cortex-A15, TCG (not KVM), with the authenticated
+zImage. Keep Docker's outer default seccomp, no-new-privileges, dropped capabilities
+and bounded CPU/memory/pids; no host socket, home, credential or published port.
+The guest initializes only the approved ARM package key and installs Docker
+through HTTPS with required signatures and both normal pacman sandboxes.
+Its Docker API is forwarded to loopback inside the helper's private network,
+never to the real runner host. The helper's CLI builds/tests against that daemon,
+so image pacman seccomp executes against an ARM kernel, not QEMU user-mode.
+The BuildKit-only filesystem exception remains confined to image construction.
+
+Require the guest Docker daemon to report ARM and seccomp support, bound VM
+readiness/build time, terminate QEMU on success/failure, and export only both tested
+variant archives and checksums. Keep bounded diagnostic scope separate from
+publication inputs. Record `execution_mode=emulated` and `emulation.kind=system`,
+machine/CPU/QEMU version, exact signed boot package URLs/digests/signers, and the
+verified AMD64 helper/ARM guest root sources. Validate these identities before
+publication and include boot inputs in SLSA dependencies. Full-system emulation
+still does not establish native ARMv7 hardware acceptance.
 Preserve
 package signing with `Required TrustedOnly DatabaseOptional`; upstream package
 databases are unsigned. Require trusted signatures for local and remote packages.

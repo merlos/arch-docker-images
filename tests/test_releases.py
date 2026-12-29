@@ -425,6 +425,9 @@ class PartialArtifacts(unittest.TestCase):
                 path = directory / "provenance.json"
                 value = json.loads(path.read_text())
                 value["execution_mode"] = execution
+                if architecture == "armv7h" and execution == "emulated":
+                    from test_vm import record
+                    value["emulation"] = record()
                 path.write_text(json.dumps(value))
                 if accepted:
                     artifacts.check_metadata(directory)

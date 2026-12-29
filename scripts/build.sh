@@ -20,11 +20,30 @@ else
     exit 1
   }
 fi
+if [[ $execution == emulated && $architecture == armv7h && ${BUILD_EMULATION:-} != system ]]; then
+  echo 'ARMv7 requires full-system emulation via scripts/system.sh; user-mode cannot enforce pacman seccomp.' >&2
+  exit 1
+fi
 export BUILD_EXECUTION="$execution"
 mkdir -- "$1"
 output=$(realpath -- "$1")
 context="$output/context"
 python3 "$root/scripts/fetch.py" --architecture "$architecture" --execution "$execution" --output "$context"
+if [[ ${BUILD_EMULATION:-} == system ]]; then
+  [[ $execution == emulated && $architecture == armv7h ]]
+  python3 - "$root/scripts" "$context/provenance.json" "${BUILD_EMULATION_RECORD:?}" <<'PY'
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from artifacts import check_emulation
+record = json.loads(Path(sys.argv[3]).read_text())
+check_emulation(record)
+path = Path(sys.argv[2])
+value = json.loads(path.read_text())
+value["emulation"] = record
+path.write_text(json.dumps(value, indent=2) + "\n")
+PY
+fi
 cp "$root/Dockerfile" "$root/.dockerignore" "$context/"
 cp "$root/scripts/entrypoint.sh" "$root/scripts/setup.sh" "$context/"
 mkdir -p "$context/bootstrap-packages"

@@ -62,7 +62,7 @@ def read_database(path, base):
             filename = fields.get("FILENAME", [])
             if (len(name) != 1 or len(filename) != 1
                     or not re.fullmatch(r"[a-zA-Z0-9@_+.-]+", name[0])
-                    or not re.fullmatch(r"[a-zA-Z0-9@_+.:-]+\.pkg\.tar\.zst", filename[0])):
+                    or not re.fullmatch(r"[a-zA-Z0-9@_+.:-]+\.pkg\.tar\.(zst|xz)", filename[0])):
                 raise RuntimeError("invalid package database name/filename")
             result.append({"name": name[0], "url": base + "/" + filename[0],
                            "provides": fields.get("PROVIDES", [])})

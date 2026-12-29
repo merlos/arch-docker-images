@@ -5,7 +5,8 @@ Generic containers built from a signature-verified
 [Arch Linux ARM root filesystem](https://archlinuxarm.org/about/downloads), or
 individually authenticated RISC-V/ArchPOWER packages.
 No third-party base image or device-specific kernel. AMD64/ARM64 CI runs natively;
-ARMv7/RISC-V/PPC64LE CI uses QEMU; an optional native ARMv7 runner is available.
+ARMv7 CI uses full-system QEMU; RISC-V/PPC64LE use user-mode QEMU.
+An optional native ARMv7 runner is available.
 
 These are **project-maintained images**, not Docker Official Images or
 containers maintained by Arch Linux ARM.
@@ -14,9 +15,9 @@ containers maintained by Arch Linux ARM.
 | --- | --- | --- | --- |
 | x86_64 | linux/amd64 | Arch Linux | Enabled; both variants passed local native tests |
 | aarch64 | linux/arm64 | Arch Linux ARM | Enabled |
-| armv7h | linux/arm/v7 | Arch Linux ARM | Blocked: QEMU syscall sandbox; hosted ARM64 lacks ARM32 compatibility |
+| armv7h | linux/arm/v7 | Arch Linux ARM | Full-system emulation acceptance pending; native ARM32 trial passed on one hosted ARM64 |
 | riscv64 | linux/riscv64 | Arch Linux RISC-V | Both variants passed real emulated CI |
-| powerpc64le | linux/ppc64le | Arch POWER | Signed-package adapter; emulated acceptance pending |
+| powerpc64le | linux/ppc64le | Arch POWER | Both variants passed real emulated CI |
 
 The goal is all five platforms. `architectures=all` accounts for **every target**:
 unavailable targets fail independently with a reason, rather than being omitted.
@@ -201,7 +202,7 @@ of free disk, and exports both tested images. Smoke tests install signed
 dependencies and build a tiny fixture inside disposable containers.
 The default architecture remains aarch64; specify x86_64 on an AMD64 host.
 
-Validation on 2026-12-29: 61 offline tests, shell syntax and workflow YAML parsing
+Validation on 2026-12-29: 68 offline tests, shell syntax and workflow YAML parsing
 passed after adding the signed-package adapters. Both AMD64 variants previously
 passed a real local native build, signed dependency
 installation, non-root fixture build and unsigned-package rejection, and the
@@ -211,8 +212,11 @@ passed updated AMD64/ARM64 native and RISC-V emulated builds, both variants and
 their runtime smoke tests. ARMv7 failed pacman's syscall sandbox under QEMU;
 PPC64LE failed repository downloads. Follow-up changes identify the project in
 HTTP requests, support Zstandard databases, and trial native ARM32 on ARM64.
-Those changes need fresh acceptance. The ARM32 trial in run 52546117045 failed
-with `exec format error`; hosted ARM64 is not a native ARMv7 replacement.
+Run [52546872865](https://github.com/merlos/arch-docker-images/actions/runs/52546872865)
+subsequently passed AMD64/ARM64, RISC-V/PPC64LE, and the separate native ARM32
+trial. The latter previously failed on another hosted ARM64 machine, so native
+ARM32 compatibility cannot be assumed across the runner pool. The full-system
+ARMv7 implementation still needs real CI acceptance.
 No new GHCR publication or live failure
 issue was performed. The separate validation-branch workflow has read-only
 permissions and never publishes images.
@@ -272,20 +276,18 @@ with a new run/attempt; immutable tags are never overwritten.
 **ARMv7 runner:** provision an isolated native `armv7l` Linux runner with Docker,
 GnuPG and Python 3.11+, labeled `self-hosted`, `Linux`, `arch-images-armv7`.
 Set repository variable `ARCH_IMAGES_ARMV7_ENABLED=true` to include it in `all`.
-Without that variable, ARMv7 builds and tests under QEMU on a hosted AMD64 runner,
+Without that variable, ARMv7 builds and tests under full-system QEMU on a hosted AMD64 runner,
 including when explicitly requested. Never expose a persistent secret-bearing host
 or run PR builds on that runner.
 
-**Pending acceptance (2026-12-29):** PPC64LE has a reviewed signed-package
-bootstrap adapter, avoiding ISO conversion. Its server rejected Python's default
-User-Agent on both local and hosted networks; an identifying project agent works
-locally, and its Zstandard databases are now supported. Fresh hosted tests are needed.
-The `filesystem` package uses the legacy Baldeck identity; its renewed, unexpired
-key and the Techflash package key were subsequently reviewed and explicitly
-approved. They are now pinned separately; fresh PPC64LE acceptance is still needed.
-ARMv7's QEMU syscall-sandbox failure is not bypassed. The hosted ARM64 native
-ARM32 trial also failed, without registering emulators. A compatible native
-runner or a separately implemented full-system VM is required for ARMv7 acceptance.
+**Pending acceptance (2026-12-29):** ARMv7 uses a full-system VM because QEMU
+user-mode cannot enforce pacman's syscall sandbox. The private CI helper starts
+from our verified AMD64 bootstrap and signed packages, and boots a verified ARM
+kernel/rootfs. Docker builds and normal runtime smoke tests execute inside that
+ARM kernel. No host emulator installation, privilege, KVM, host Docker socket,
+home or credentials are supplied. The VM's Docker API stays inside the helper's
+private network. Provenance identifies full-system execution and its signed boot
+inputs. This path is implemented but not yet accepted by real CI.
 Never substitute unsigned inputs to make a release appear complete.
 
 **First publication:** GitHub may initially create the GHCR packages as private.

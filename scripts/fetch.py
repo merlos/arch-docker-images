@@ -138,7 +138,7 @@ def upstream_archive(source):
     with Path(source).open("rb") as stream:
         zstandard = stream.read(4) == b"\x28\xb5\x2f\xfd"
     if not zstandard:
-        with tarfile.open(source, "r|gz") as archive:
+        with tarfile.open(source, "r|*") as archive:
             yield archive
         return
     # Decode a stream, never extract a rootfs or execute its programs on the host.
