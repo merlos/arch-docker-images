@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,6 +35,29 @@ def record():
 
 
 class SystemEmulation(unittest.TestCase):
+    def test_initramfs_preserves_loader_mode_and_library_links(self):
+        spec = importlib.util.spec_from_file_location("vm_launch", ROOT / "scripts/vm/launch.py")
+        launcher = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(launcher)
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source"
+            destination = Path(directory) / "destination"
+            source.mkdir()
+            destination.mkdir()
+            loader = source / "ld-linux-armhf.so.3"
+            loader.write_bytes(b"fixture loader; never executed")
+            loader.chmod(0o755)
+            library = source / "libfixture.so.1.0"
+            library.write_bytes(b"fixture library")
+            library.chmod(0o644)
+            (source / "libfixture.so.1").symlink_to(library.name)
+            launcher.copy_guest_libraries(source, destination)
+            self.assertEqual((destination / loader.name).stat().st_mode & 0o777, 0o755)
+            self.assertEqual((destination / library.name).stat().st_mode & 0o777, 0o644)
+            self.assertEqual((destination / loader.name).read_bytes(), loader.read_bytes())
+            self.assertTrue((destination / "libfixture.so.1").is_symlink())
+            self.assertEqual((destination / "libfixture.so.1").readlink(), Path(library.name))
+
     def test_emulation_provenance_requires_exact_boot_trust(self):
         valid = record()
         artifacts.check_emulation(valid)

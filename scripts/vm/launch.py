@@ -34,6 +34,16 @@ def run(*args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
 
 
+def copy_guest_libraries(source, destination):
+    for path in source.glob("*.so*"):
+        target = destination / path.name
+        if path.is_symlink():
+            target.symlink_to(os.readlink(path))
+        elif path.is_file():
+            # The ELF interpreter must remain executable, not just readable.
+            shutil.copy2(path, target)
+
+
 def initramfs():
     root = Path("/initrd")
     root.mkdir()
@@ -47,12 +57,7 @@ def initramfs():
     # host modules or host binaries in the ARM initramfs.
     shutil.copyfile(ROOT / "usr/bin/kmod", root / "usr/bin/kmod")
     (root / "usr/bin/kmod").chmod(0o755)
-    for path in (ROOT / "usr/lib").glob("*.so*"):
-        destination = root / "usr/lib" / path.name
-        if path.is_symlink():
-            destination.symlink_to(os.readlink(path))
-        elif path.is_file():
-            shutil.copyfile(path, destination)
+    copy_guest_libraries(ROOT / "usr/lib", root / "usr/lib")
     shutil.copytree(ROOT / "usr/lib/modules", root / "usr/lib/modules", symlinks=True)
     (root / "lib").symlink_to("usr/lib")
     # Reproducible ordering, no host extraction or privileged mount.

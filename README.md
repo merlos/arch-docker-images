@@ -202,7 +202,7 @@ of free disk, and exports both tested images. Smoke tests install signed
 dependencies and build a tiny fixture inside disposable containers.
 The default architecture remains aarch64; specify x86_64 on an AMD64 host.
 
-Validation on 2026-12-29: 68 offline tests, shell syntax and workflow YAML parsing
+Validation on 2026-12-29: 69 offline tests, shell syntax and workflow YAML parsing
 passed after adding the signed-package adapters. Both AMD64 variants previously
 passed a real local native build, signed dependency
 installation, non-root fixture build and unsigned-package rejection, and the

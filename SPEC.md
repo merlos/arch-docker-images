@@ -226,7 +226,8 @@ The approved `validation/signed-package-bootstrap` branch runs the separate
 PPC64LE, independent failures, contents-read only, no registry login/publication,
 OIDC or self-hosted runners. The user approved committing/pushing this branch,
 not main or publication. Actual acceptance and download failures must be reported.
-The ARM32 native-compatibility trial is isolated in its own hosted ARM64 job.
+The earlier ARM32 native-compatibility trial was isolated in its own hosted ARM64
+job; it has been removed now that the default validation path uses full-system QEMU.
 
 A separate main-only `notify` job runs after offline/preparation/build/publication,
 including partial failures. Only it has actions-read/issues-write permission; it
