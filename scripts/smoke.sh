@@ -4,7 +4,16 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 architecture=${3:-aarch64}
 host=$(python3 -c 'import sys; sys.path.insert(0,sys.argv[1]); from architectures import target; print(target(sys.argv[2])["host"])' "$root/scripts" "$architecture")
-[[ $(uname -m) == "$host" ]] || { echo "Native $host Linux host required." >&2; exit 1; }
+execution=${BUILD_EXECUTION:-native}
+if [[ $execution == native ]]; then
+  [[ $(uname -m) == "$host" || ( $architecture == armv7h && $(uname -m) == aarch64 ) ]] || {
+    echo "Native $host Linux host or ARM64/ARM32 compatibility required." >&2
+    exit 1
+  }
+elif [[ $execution != emulated || ! $architecture =~ ^(armv7h|riscv64|powerpc64le)$ || $(uname -m) != x86_64 ]]; then
+  echo 'Unsupported smoke-test execution mode or host.' >&2
+  exit 1
+fi
 image=$1
 variant=$2
 state=$(mktemp -d)
@@ -27,7 +36,11 @@ docker run --rm -i --cidfile "$state/cid" --cap-drop=ALL \
   # trust, avoiding a race between detached startup and docker exec.
   variant=$1
   source /usr/share/arch-docker-images/target.env
-  test "$(uname -m)" = "$EXPECTED_HOST"
+  if [[ $EXPECTED_CARCH == armv7h ]]; then
+    test "$(getconf LONG_BIT)" = 32
+  else
+    test "$(uname -m)" = "$EXPECTED_HOST"
+  fi
   source /etc/makepkg.conf
   test "$CARCH" = "$EXPECTED_CARCH"
   grep -qx "SigLevel = Required TrustedOnly DatabaseOptional" /etc/pacman.conf
@@ -71,4 +84,4 @@ PKGBUILD
     ! pacman -Q arch-image-smoke >/dev/null 2>&1
 fi
 SMOKE
-echo "$variant native smoke passed: signed dependencies, platform and required signature policy."
+echo "$variant $execution smoke passed: signed dependencies, platform and required signature policy."

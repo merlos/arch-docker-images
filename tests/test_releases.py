@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import architectures
 import artifacts
 import publish
+import notify
 
 D1 = "sha256:" + "a" * 64
 D2 = "sha256:" + "b" * 64
@@ -35,16 +36,27 @@ def index(members, month="2026-03"):
 
 class Catalog(unittest.TestCase):
     def test_available_runner_selection_and_gates(self):
-        self.assertEqual(architectures.plan("all", "2026-03")["matrix"]["include"],
-                         [{"architecture": "aarch64", "runner": "ubuntu-24.04-arm"}])
-        self.assertEqual(len(architectures.plan("all", "2026-03", enable_armv7=True)
-                             ["matrix"]["include"]), 2)
+        rows = architectures.plan("all", "2026-03")["matrix"]["include"]
+        self.assertEqual([row["architecture"] for row in rows],
+                         ["x86_64", "aarch64", "riscv64", "powerpc64le"])
+        self.assertEqual([row["architecture"] for row in rows if not row["blocked"]],
+                          list(architectures.ACTIVE_TARGETS))
+        self.assertTrue(all(row["runner"] == "ubuntu-24.04" for row in rows if row["blocked"]))
+        self.assertNotIn("armv7h", architectures.ACTIVE_TARGETS)
         self.assertEqual(architectures.target("armv7h")["platform"], "linux/arm/v7")
-        for name in ("x86_64", "riscv64", "powerpc64le"):
-            with self.subTest(name=name), self.assertRaises(RuntimeError):
-                architectures.plan(name, "2026-03")
+        for name in ("riscv64", "powerpc64le"):
+            with self.subTest(name=name):
+                self.assertEqual(architectures.target(name)["bootstrap"], "signed-packages")
+                row = architectures.plan(name, "2026-03")["matrix"]["include"][0]
+                self.assertFalse(row["blocked"])
+                self.assertEqual(row["execution"], "emulated")
         with self.assertRaises(ValueError):
             architectures.plan("aarch64,aarch64", "2026-03")
+        with self.assertRaises(ValueError):
+            architectures.plan("unknown", "2026-03")
+        for selection in ("armv7h", "aarch64,armv7h"):
+            with self.assertRaisesRegex(ValueError, "deferred"):
+                architectures.plan(selection, "2026-03")
 
     def test_month_validation(self):
         for value in ("2026-00", "2026-13", "26-03", "2026-3", "2026-03\n", "0000-03"):
@@ -71,7 +83,7 @@ class ReleasePolicy(unittest.TestCase):
         explicit_v8 = index({"linux/arm64/v8": D1})
         self.assertEqual(publish.index_members(explicit_v8), {"linux/arm64": D1})
         bad = [
-            index({}), index({"linux/amd64": D1}),
+            index({}), index({"linux/386": D1}),
             index({"linux/arm": D1}), index({"linux/arm64": "bad"}),
             {"mediaType": "application/vnd.oci.image.manifest.v1+json"},
         ]
@@ -341,6 +353,16 @@ class Publisher(unittest.TestCase):
         self.assertEqual(created["example:base-revision"], {"linux/arm64": D2})
         self.assertEqual(publish.index_members(registry["example:base-devel-2026-03"]), {"linux/arm64": D2})
 
+    def test_all_catalog_platforms_merge_when_their_adapters_are_reviewed(self):
+        # Policy test only: does not assert that currently gated adapters work.
+        catalog = {name: {key: value for key, value in target.items() if key != "blocked"}
+                   for name, target in architectures.TARGETS.items()}
+        members = {target["platform"]: D2 for target in catalog.values()}
+        with patch.object(publish, "TARGETS", catalog):
+            self.assertEqual(publish.index_members(index(members)), members)
+            self.assertEqual(publish.merge_members({"linux/arm64": D1}, members),
+                             {**members, "linux/arm64": D1})
+
 
 class PartialArtifacts(unittest.TestCase):
     def fixture(self, root, name="aarch64"):
@@ -370,6 +392,8 @@ class PartialArtifacts(unittest.TestCase):
                 publish.verify_artifacts(root)
             self.fixture(root)
             self.assertEqual(set(publish.verify_artifacts(root)), {"aarch64"})
+            self.fixture(root, "x86_64")
+            self.assertEqual(set(publish.verify_artifacts(root)), {"aarch64", "x86_64"})
 
     def test_mislabeled_and_incomplete_artifact_rejected(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -383,6 +407,148 @@ class PartialArtifacts(unittest.TestCase):
             (directory / "base-devel.tar.gz").unlink()
             with self.assertRaises(RuntimeError):
                 publish.verify_artifacts(root)
+
+    def test_execution_mode_is_validated_before_publication(self):
+        for architecture, execution, accepted in (
+            ("armv7h", "native", True), ("armv7h", "emulated", True),
+            ("armv7h", "unknown", False), ("x86_64", "emulated", False),
+        ):
+            with self.subTest(architecture=architecture, execution=execution), \
+                    tempfile.TemporaryDirectory() as temp:
+                directory = self.fixture(Path(temp), architecture)
+                path = directory / "provenance.json"
+                value = json.loads(path.read_text())
+                value["execution_mode"] = execution
+                if architecture == "armv7h" and execution == "emulated":
+                    from test_vm import record
+                    value["emulation"] = record()
+                path.write_text(json.dumps(value))
+                if accepted:
+                    artifacts.check_metadata(directory)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        artifacts.check_metadata(directory)
+
+
+class Notifications(unittest.TestCase):
+    def needs(self, selection="all"):
+        return {
+            "offline": {"result": "success"},
+            "prepare": {"result": "success", "outputs": {
+                "matrix": json.dumps(architectures.plan(selection, "2026-12")["matrix"])}},
+            "build": {"result": "failure"},
+            "publish": {"result": "success"},
+        }
+
+    def test_partial_publication_notifies_every_unsuccessful_target(self):
+        jobs = [{"name": f"build ({name})", "conclusion": result, "steps": []}
+                for name, result in (("x86_64", "failure"), ("aarch64", "success"),
+                                     ("armv7h", "failure"), ("riscv64", "failure"),
+                                     ("powerpc64le", "failure"))]
+        failed, body = notify.report(jobs, self.needs(), "2026-12", "123", "2")
+        self.assertTrue(failed)
+        self.assertIn("publish: success", body)
+        self.assertIn("architectures=x86_64,riscv64,powerpc64le", body)
+        self.assertNotIn("armv7h", body)
+        self.assertIn("release_month=2026-12", body)
+        self.assertIn("refresh=false", body)
+        self.assertIn("/attempts/2", body)
+        self.assertIn("See run logs", body)
+
+    def test_successful_targeted_backfill_does_not_notify_unselected_platforms(self):
+        needs = self.needs("aarch64")
+        needs["build"]["result"] = "success"
+        failed, body = notify.report([{"name": "build (aarch64)", "conclusion": "success"}],
+                                     needs, "2026-12", "123", "1")
+        self.assertFalse(failed)
+        self.assertNotIn("riscv64", body)
+
+    def test_emulated_success_is_not_reported_as_native(self):
+        needs = self.needs("riscv64")
+        needs["build"]["result"] = "success"
+        failed, body = notify.report([{"name": "build (riscv64)", "conclusion": "success"}],
+                                     needs, "2026-12", "123", "1")
+        self.assertFalse(failed)
+        self.assertIn("uploaded (emulated)", body)
+
+    def test_publication_and_preparation_failures_are_not_silent(self):
+        for phase in ("publish", "prepare", "offline"):
+            needs = self.needs("aarch64")
+            needs["build"]["result"] = "success"
+            needs[phase]["result"] = "failure"
+            with self.subTest(phase=phase):
+                failed, body = notify.report([{"name": "build (aarch64)", "conclusion": "success"}],
+                                             needs, "2026-12", "123", "1")
+                self.assertTrue(failed)
+                self.assertIn(phase + ": failure", body)
+
+    def test_missing_job_and_untrusted_step_text(self):
+        failed, body = notify.report([], self.needs("aarch64"), "2026-12", "123", "1")
+        self.assertTrue(failed)
+        self.assertIn("not run", body)
+        failed, body = notify.report([{"name": "build (aarch64)", "conclusion": "failure",
+                                      "steps": [{"name": "@someone | <script>",
+                                                 "conclusion": "failure"}]}],
+                                     self.needs("aarch64"), "2026-12", "123", "1")
+        self.assertNotIn("@someone", body)
+        self.assertNotIn("<script>", body)
+
+    def test_notification_is_main_only_and_has_separate_permissions(self):
+        text = (ROOT / ".github/workflows/publish.yml").read_text()
+        builds = text.split("\n  publish:", 1)[0]
+        notification = text.split("\n  notify:", 1)[1]
+        self.assertNotIn("issues: write", builds)
+        self.assertIn("issues: write", notification)
+        self.assertIn("actions: read", notification)
+        self.assertNotIn("packages: write", notification)
+        self.assertIn("always() && !cancelled()", notification)
+        self.assertIn("github.event_name != 'pull_request'", notification)
+        self.assertIn("github.ref == 'refs/heads/main'", notification)
+
+    def test_emulation_is_immutable_and_ci_only(self):
+        text = (ROOT / ".github/workflows/publish.yml").read_text()
+        self.assertIn("docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130", text)
+        self.assertIn("tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0", text)
+        self.assertIn("if: matrix.execution == 'emulated' && matrix.blocked == ''", text)
+        self.assertIn("BUILD_EXECUTION: ${{ matrix.execution }}", text)
+        self.assertNotIn("setup-qemu", text.split("\n  publish:", 1)[1])
+        for path in (ROOT / "scripts").glob("*.sh"):
+            self.assertNotIn("binfmt", path.read_text())
+
+    def test_preparation_without_matrix_reports_missing_architectures(self):
+        needs = self.needs()
+        needs["prepare"] = {"result": "failure", "outputs": {"matrix": ""}}
+        failed, body = notify.report([], needs, "unresolved", "123", "1")
+        self.assertTrue(failed)
+        for name in architectures.ACTIVE_TARGETS:
+            self.assertIn(f"`{name}`", body)
+        self.assertIn("release_month=YYYY-MM", body)
+
+    def test_issue_mentions_owner_and_deduplicates_current_attempt(self):
+        environment = {
+            "GITHUB_REPOSITORY": notify.REPOSITORY, "GITHUB_REF": "refs/heads/main",
+            "GITHUB_EVENT_NAME": "push", "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "2",
+            "RELEASE_MONTH": "2026-12", "JOB_RESULTS": json.dumps(self.needs()),
+        }
+        for existing in (False, True):
+            responses = [[{"jobs": []}],
+                         [[{"body": "<!-- arch-image-failure:123:2 -->"}]] if existing else [[]],
+                         {"html_url": "https://github.com/example/issue"}]
+            with self.subTest(existing=existing), patch.dict(notify.os.environ, environment, clear=True), \
+                    patch.object(notify, "api", side_effect=responses) as api, \
+                    redirect_stdout(io.StringIO()):
+                notify.main()
+                self.assertEqual(api.call_count, 2 if existing else 3)
+                self.assertIn("/attempts/2/jobs?", api.call_args_list[0].args[0])
+                if not existing:
+                    self.assertIn("@merlos", api.call_args_list[-1].args[1]["body"])
+
+    def test_pull_requests_cannot_create_notifications(self):
+        with patch.dict(notify.os.environ, {"GITHUB_EVENT_NAME": "pull_request"}, clear=True), \
+                patch.object(notify, "api") as api:
+            with self.assertRaisesRegex(RuntimeError, "trusted main"):
+                notify.main()
+            api.assert_not_called()
 
 
 if __name__ == "__main__":

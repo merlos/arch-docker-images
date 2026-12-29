@@ -6,3 +6,5 @@
 !entrypoint.sh
 !setup.sh
 !target.env
+!bootstrap-packages
+!bootstrap-packages/**

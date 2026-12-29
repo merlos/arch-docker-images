@@ -34,6 +34,9 @@ class Trust(unittest.TestCase):
             output = fetch.gpg(Path(temp), "--with-colons", "--import-options", "show-only",
                                "--import", str(ROOT / "keys/archlinuxarm.asc"))
             fetch.validate_key_records(output)
+            output = fetch.gpg(Path(temp), "--with-colons", "--import-options", "show-only",
+                               "--import", str(ROOT / "keys/archlinux.asc"))
+            fetch.validate_key_records(output, fetch.TARGETS["x86_64"]["fingerprint"])
 
     def test_key_identity_and_private_material_fail_closed(self):
         valid = f"pub:-:4096:1:keyid:::::\nfpr:::::::::{fetch.FINGERPRINT}:\n"
@@ -61,6 +64,21 @@ class Trust(unittest.TestCase):
                     "https://ca.us.mirror.archlinuxarm.org:444/rootfs"):
             with self.subTest(url=url), self.assertRaises(RuntimeError):
                 redirect.redirect_request(None, None, 302, "", {}, url)
+        redirect = fetch.StrictRedirect("https://fastly.mirror.pkgbuild.com")
+        with self.assertRaises(RuntimeError):
+            redirect.redirect_request(None, None, 302, "", {},
+                                      "https://ca.us.mirror.archlinuxarm.org/os/rootfs")
+
+    def test_arch_signer_is_separate_from_arm_signer(self):
+        fingerprint = fetch.TARGETS["x86_64"]["fingerprint"]
+        records = f"pub:-:255:22:keyid:::::\nfpr:::::::::{fingerprint}:\n"
+        fetch.validate_key_records(records, fingerprint)
+        status = f"[GNUPG:] VALIDSIG {fingerprint} 2026-12-29 1 0 4 0 22 8 00 {fingerprint}\n"
+        fetch.validate_signature_status(status, fingerprint)
+        with self.assertRaises(RuntimeError):
+            fetch.validate_key_records(records)
+        with self.assertRaises(RuntimeError):
+            fetch.validate_signature_status(status)
 
 
 class Rootfs(unittest.TestCase):
@@ -126,6 +144,61 @@ class Rootfs(unittest.TestCase):
                 self.archive(root / "in.tar.gz", entries)
                 with self.assertRaises(RuntimeError):
                     fetch.sanitize(root / "in.tar.gz", root / "out.tar.gz")
+
+    def test_bootstrap_prefix_is_removed_after_path_validation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.archive(root / "in.tar.gz", [
+                ("pkglist.x86_64.txt", "file", b"informational package list"),
+                ("version", "file", b"2026.12.01"),
+                (".", "directory", ""),
+                ("root.x86_64", "directory", ""),
+                ("root.x86_64/usr/bin/bash", "file", b"fixture"),
+                ("root.x86_64/usr/bin/sh", "hardlink", "root.x86_64/usr/bin/bash"),
+                ("root.x86_64/bin", "symlink", "usr/bin"),
+                ("root.x86_64/etc/shadow", "file", b"root:secret:1::::::\n"),
+            ])
+            fetch.sanitize(root / "in.tar.gz", root / "out.tar.gz", "root.x86_64")
+            with tarfile.open(root / "out.tar.gz") as archive:
+                self.assertEqual(set(archive.getnames()),
+                                 {"usr/bin/bash", "usr/bin/sh", "bin", "etc/shadow"})
+                self.assertEqual(archive.getmember("usr/bin/sh").linkname, "usr/bin/bash")
+                self.assertNotIn(b"secret", archive.extractfile("etc/shadow").read())
+        for path in ("other/etc/passwd", "root.x86_64/../escape", "/root.x86_64/file"):
+            with self.subTest(path=path), self.assertRaises(RuntimeError):
+                fetch.strip_prefix(path, "root.x86_64")
+
+    def test_bootstrap_metadata_exception_is_exact_and_regular(self):
+        for entries in (
+            [("pkglist.x86_64.txt", "symlink", "root.x86_64/etc/shadow")],
+            [("version", "symlink", "root.x86_64/etc/shadow")],
+            [("pkglist.x86_64.txt", "file", b"a"), ("pkglist.x86_64.txt", "file", b"b")],
+            [("arbitrary.txt", "file", b"unreviewed sibling")],
+        ):
+            with self.subTest(entries=entries), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                self.archive(root / "in.tar.gz", entries)
+                with self.assertRaises(RuntimeError):
+                    fetch.sanitize(root / "in.tar.gz", root / "out.tar.gz", "root.x86_64")
+
+    def test_zstd_bootstrap_stream_is_not_extracted_on_host(self):
+        if not shutil.which("zstd"):
+            self.skipTest("zstd unavailable")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.archive(root / "in.tar.gz", [("root.x86_64/usr/bin/bash", "file", b"fixture")])
+            import gzip
+            compressed = subprocess.run(["zstd", "--compress", "--stdout"],
+                                        input=gzip.decompress((root / "in.tar.gz").read_bytes()),
+                                        check=True, capture_output=True).stdout
+            (root / "in.tar.zst").write_bytes(compressed)
+            fetch.sanitize(root / "in.tar.zst", root / "out.tar.gz", "root.x86_64")
+            self.assertFalse((root / "root.x86_64").exists())
+            with tarfile.open(root / "out.tar.gz") as archive:
+                self.assertEqual(archive.getnames(), ["usr/bin/bash"])
+            (root / "invalid.tar.zst").write_bytes(b"invalid compressed stream")
+            with self.assertRaises((RuntimeError, tarfile.ReadError)):
+                fetch.sanitize(root / "invalid.tar.zst", root / "invalid-output.tar.gz")
 
 
 class Handoff(unittest.TestCase):
@@ -195,7 +268,7 @@ class Workflow(unittest.TestCase):
         self.assertIn('"cosign", "attest", "--yes"', publisher)
         self.assertIn("Refusing to overwrite", publisher)
 
-    def test_images_have_no_third_party_base_or_emulation(self):
+    def test_images_have_no_third_party_base_or_local_emulation(self):
         dockerfile = (ROOT / "Dockerfile").read_text()
         self.assertIn("FROM scratch AS base", dockerfile)
         self.assertIn("FROM base AS base-devel", dockerfile)

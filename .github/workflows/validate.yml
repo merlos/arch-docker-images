@@ -1,0 +1,64 @@
+name: Validate signed bootstraps (no publication)
+
+on:
+  push:
+    branches: [validation/signed-package-bootstrap]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -v
+      - run: |
+          for script in scripts/*.sh; do bash -n "$script"; done
+          python3 scripts/fetch.py --help
+      - id: plan
+        run: python3 scripts/architectures.py --architectures all --github-output "$GITHUB_OUTPUT"
+
+  build:
+    name: validate (${{ matrix.architecture }}, ${{ matrix.execution }})
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Set up isolated CI emulation
+        if: matrix.execution == 'emulated'
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130
+        with:
+          image: tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          platforms: ${{ matrix.emulator }}
+          cache-image: false
+      - name: Verify inputs, build and smoke-test both variants
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+          BUILD_EXECUTION: ${{ matrix.execution }}
+        run: scripts/build.sh "$RUNNER_TEMP/arch-images" "$ARCHITECTURE"
+      - name: Keep tested images
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: validated-${{ matrix.architecture }}
+          path: |
+            ${{ runner.temp }}/arch-images/base.tar.gz
+            ${{ runner.temp }}/arch-images/base.id
+            ${{ runner.temp }}/arch-images/base-devel.tar.gz
+            ${{ runner.temp }}/arch-images/base-devel.id
+            ${{ runner.temp }}/arch-images/provenance.json
+            ${{ runner.temp }}/arch-images/checksums.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3

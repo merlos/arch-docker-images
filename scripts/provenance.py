@@ -12,6 +12,30 @@ if variant not in ("base", "base-devel"):
 repository = os.environ["GITHUB_REPOSITORY"]
 commit = os.environ["GITHUB_SHA"]
 workflow = f"https://github.com/{repository}/.github/workflows/publish.yml@refs/heads/main"
+dependencies = []
+if record.get("bootstrap_method") == "signed-packages":
+    for package in record["packages"]:
+        dependencies.extend([
+            {"uri": package["url"], "digest": {"sha256": package["sha256"]}},
+            {"uri": package["signature_url"], "digest": {"sha256": package["signature_sha256"]}},
+        ])
+else:
+    dependencies = [
+        {"uri": record["rootfs_url"], "digest": {"sha256": record["rootfs_sha256"]}},
+        {"uri": record["signature_url"], "digest": {"sha256": record["signature_sha256"]}},
+    ]
+if "emulation" in record:
+    for package in record["emulation"]["kernel_packages"]:
+        dependencies.extend([
+            {"uri": package["url"], "digest": {"sha256": package["sha256"]}},
+            {"uri": package["signature_url"], "digest": {"sha256": package["signature_sha256"]}},
+        ])
+    for field in ("runner_rootfs", "guest_rootfs"):
+        rootfs = record["emulation"][field]
+        dependencies.extend([
+            {"uri": rootfs["rootfs_url"], "digest": {"sha256": rootfs["rootfs_sha256"]}},
+            {"uri": rootfs["signature_url"], "digest": {"sha256": rootfs["signature_sha256"]}},
+        ])
 value = {
     "buildDefinition": {
         "buildType": f"https://github.com/{repository}/blob/{commit}/SPEC.md",
@@ -19,8 +43,7 @@ value = {
         "internalParameters": {"upstreamVerification": record},
         "resolvedDependencies": [
             {"uri": f"git+https://github.com/{repository}@{commit}", "digest": {"gitCommit": commit}},
-            {"uri": record["rootfs_url"], "digest": {"sha256": record["rootfs_sha256"]}},
-            {"uri": record["signature_url"], "digest": {"sha256": record["signature_sha256"]}},
+            *dependencies,
         ],
     },
     "runDetails": {
