@@ -1,6 +1,7 @@
 """Offline release-policy tests. No containers, registry writes or host recipes."""
 from contextlib import redirect_stdout
 import io
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -27,7 +28,7 @@ def index(members, month="2026-03"):
         if len(parts) == 3:
             platform["variant"] = parts[2]
         descriptors.append({"platform": platform, "digest": digest})
-    return {"mediaType": "application/vnd.oci.image.index.v1+json",
+    return {"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json",
             "manifests": descriptors,
             "annotations": {publish.MONTH_ANNOTATION: month}}
 
@@ -112,10 +113,91 @@ class ReleasePolicy(unittest.TestCase):
                 publish.immutable_absent("example")
 
     def test_index_create_validates_registry_result(self):
-        with patch.object(publish, "run"), patch.object(publish, "manifest_digest", return_value=D1):
-            with patch.object(publish, "read_manifest", return_value=index({"linux/arm/v7": D2})):
+        intended = index({"linux/arm64": D1})
+        payload = json.dumps(intended, indent=2) + "\n"
+        expected = "sha256:" + hashlib.sha256(payload.encode()).hexdigest()
+        bad_values = [index({"linux/arm/v7": D2}), index({"linux/arm64": D1}, "2026-04"),
+                      {**intended, "mediaType": "application/vnd.docker.distribution.manifest.list.v2+json"},
+                      None]
+        for value in bad_values:
+            with self.subTest(value=value), \
+                    patch.object(publish, "run", return_value=json.dumps(intended)), \
+                    patch.object(publish, "manifest_digest", return_value=expected), \
+                    patch.object(publish, "read_manifest", return_value=value):
+                with self.assertRaisesRegex(RuntimeError, "published index"):
+                    publish.create_index("example:revision", "example", {"linux/arm64": D1}, "2026-03")
+
+    def test_annotated_oci_index_preserves_docker_oci_and_mixed_children(self):
+        docker = "application/vnd.docker.distribution.manifest.v2+json"
+        oci = "application/vnd.oci.image.manifest.v1+json"
+        for types in ((docker,), (docker, docker), (oci,), (oci, oci), (docker, oci)):
+            members = {"linux/arm64": D1}
+            if len(types) == 2:
+                members["linux/arm/v7"] = D2
+            resolved = index(members)
+            resolved.pop("annotations")
+            if all(kind == docker for kind in types):
+                resolved["mediaType"] = "application/vnd.docker.distribution.manifest.list.v2+json"
+            for descriptor, kind in zip(resolved["manifests"], types):
+                descriptor.update(mediaType=kind, size=1234)
+            uploaded = {**resolved, "mediaType": publish.OCI_INDEX,
+                        "annotations": {publish.MONTH_ANNOTATION: "2026-03"}}
+            payload = json.dumps(uploaded, indent=2) + "\n"
+            digest = "sha256:" + hashlib.sha256(payload.encode()).hexdigest()
+            with self.subTest(types=types), \
+                    patch.object(publish, "run", return_value=json.dumps(resolved)) as command, \
+                    patch.object(publish, "manifest_digest", return_value=digest), \
+                    patch.object(publish, "read_manifest", return_value=uploaded):
+                self.assertEqual(publish.create_index("example:revision", "example", members, "2026-03"),
+                                 "example@" + digest)
+                self.assertEqual(command.call_args_list[0].args,
+                                 ("docker", "buildx", "imagetools", "create", "--dry-run",
+                                  "--prefer-index=true", *("example@" + d for d in members.values())))
+                self.assertEqual(command.call_args_list[1].args,
+                                 ("regctl", "manifest", "put", "--content-type",
+                                  publish.OCI_INDEX, "example:revision"))
+                self.assertEqual(command.call_args_list[1].kwargs, {"input": payload})
+                self.assertEqual(uploaded["manifests"], resolved["manifests"])
+
+    def test_invalid_resolved_index_is_not_uploaded(self):
+        for resolved in (index({"linux/arm/v7": D2}), index({}),
+                         {"mediaType": "application/vnd.oci.image.manifest.v1+json"},
+                         {**index({"linux/arm64": D1}), "schemaVersion": 1}):
+            with self.subTest(resolved=resolved), \
+                    patch.object(publish, "run", return_value=json.dumps(resolved)) as command, \
+                    patch.object(publish, "manifest_digest") as digest:
                 with self.assertRaises(RuntimeError):
                     publish.create_index("example:revision", "example", {"linux/arm64": D1}, "2026-03")
+                self.assertEqual(command.call_count, 1)
+                digest.assert_not_called()
+
+    def test_uploaded_index_digest_mismatch_fails_closed(self):
+        with patch.object(publish, "run", return_value=json.dumps(index({"linux/arm64": D1}))), \
+                patch.object(publish, "manifest_digest", return_value=D2), \
+                patch.object(publish, "read_manifest") as read:
+            with self.assertRaisesRegex(RuntimeError, "published index digest"):
+                publish.create_index("example:revision", "example", {"linux/arm64": D1}, "2026-03")
+            read.assert_not_called()
+
+    def test_registry_client_receives_manifest_on_stdin_and_propagates_errors(self):
+        result = subprocess.CompletedProcess([], 0, "", "")
+        with patch.object(publish.subprocess, "run", return_value=result) as command:
+            publish.run("regctl", "manifest", "put", "example:revision", input='{"schemaVersion": 2}\n')
+            self.assertEqual(command.call_args.kwargs["input"], '{"schemaVersion": 2}\n')
+            self.assertTrue(command.call_args.kwargs["text"])
+        result = subprocess.CompletedProcess([], 1, "", "denied")
+        with patch.object(publish.subprocess, "run", return_value=result):
+            with self.assertRaisesRegex(RuntimeError, "regctl manifest failed: denied"):
+                publish.run("regctl", "manifest", "put", "example:revision", input="{}")
+
+    def test_registry_client_is_checksum_pinned_and_publication_only(self):
+        workflow = (ROOT / ".github/workflows/publish.yml").read_text()
+        builds, publication = workflow.split("\n  publish:", 1)
+        self.assertNotIn("regctl", builds)
+        self.assertIn("releases/download/v0.12.1/regctl-linux-amd64", publication)
+        self.assertIn("8dce4cda2c628b0eda89665f7dbaf7fbbeeef0a9cd4b248a31d310ecad447fe6", publication)
+        self.assertLess(publication.index("sha256sum --check --strict"), publication.index("chmod +x"))
+        self.assertIn("--proto '=https' --proto-redir '=https'", publication)
 
     def test_index_provenance_references_each_child(self):
         with patch.dict(publish.os.environ, {"GITHUB_SHA": "a" * 40, "GITHUB_RUN_ID": "123"}):

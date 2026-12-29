@@ -22,6 +22,9 @@ The approved BuildKit compatibility exception is pacman's
 sandbox-disabling directives or disable signatures/syscall filtering. Runtime
 smoke tests use normal sandbox settings.
 No GHCR token in image builds/tests. Updating the upstream key needs explicit review.
+Publication wraps unchanged signed child digests in annotated OCI indexes, including
+Docker-format children. Use Buildx dry-run and checksum-pinned regctl only in the
+trusted publication job; verify the uploaded index digest against submitted bytes.
 Architecture matrix failures must not cancel other builds. Publish only complete
 tested base/base-devel architecture pairs. Monthly aliases may be partial and
 mutable; manual backfills are add-only unless explicitly refreshed. Preserve

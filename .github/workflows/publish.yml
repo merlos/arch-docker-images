@@ -140,6 +140,17 @@ jobs:
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v3.1.7
+      - name: Install checksum-pinned registry client
+        run: |
+          directory="$RUNNER_TEMP/arch-registry-tools"
+          mkdir -p "$directory"
+          curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' \
+            --max-time 120 --retry 3 \
+            https://github.com/regclient/regclient/releases/download/v0.12.1/regctl-linux-amd64 \
+            --output "$directory/regctl"
+          echo "8dce4cda2c628b0eda89665f7dbaf7fbbeeef0a9cd4b248a31d310ecad447fe6  $directory/regctl" | sha256sum --check --strict
+          chmod +x "$directory/regctl"
+          echo "$directory" >> "$GITHUB_PATH"
       - name: Publish tested images, signatures and provenance
         env:
           RELEASE_MONTH: ${{ needs.prepare.outputs.month }}
