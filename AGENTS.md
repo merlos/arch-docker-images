@@ -9,6 +9,8 @@ Run 52543735106 passed AMD64/ARM64 native and RISC-V emulated builds/tests.
 ARMv7 QEMU user-mode fails pacman's syscall filter; never disable it. A validation-only
 native ARM32 compatibility trial on ARM64 is permitted without registering emulators.
 ARMv7 checks require 32-bit userspace and correct package CARCH, not kernel uname.
+Run 52546117045 proved hosted ARM64 lacks ARM32 compatibility (`exec format error`);
+do not claim this trial is an accepted ARMv7 build path.
 `all` accounts for all five targets: unavailable targets fail independently on
 hosted runners and notify the owner, without blocking successful publication.
 AMD64/ARM64 use native CI. ARMv7 defaults to emulated CI, with opt-in native testing.
@@ -16,6 +18,10 @@ RISC-V/PPC64LE use emulated CI. The user approved both pinned signing identities
 and a validation-only branch push on 2026-12-29. No permission to push main or
 publish follows from validation approval. `.github/workflows/validate.yml` has
 contents-read only and uses isolated hosted runners.
+The user also explicitly approved ArchPOWER's renewed legacy Baldeck and Techflash
+package keys (full fingerprints in SPEC.md). Trust exactly the three approved
+ArchPOWER keys, never the unrelated pacman@localhost master key or an entire
+discovered keyring. Record each package's actual signer.
 
 - `Dockerfile`: `base` and `base-devel` targets, never a third-party base image.
 - `keys/`: reviewed public upstream signing key; fingerprint in `SPEC.md`.

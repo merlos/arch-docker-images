@@ -14,7 +14,7 @@ containers maintained by Arch Linux ARM.
 | --- | --- | --- | --- |
 | x86_64 | linux/amd64 | Arch Linux | Enabled; both variants passed local native tests |
 | aarch64 | linux/arm64 | Arch Linux ARM | Enabled |
-| armv7h | linux/arm/v7 | Arch Linux ARM | QEMU syscall-sandbox failure; native compatibility trial pending |
+| armv7h | linux/arm/v7 | Arch Linux ARM | Blocked: QEMU syscall sandbox; hosted ARM64 lacks ARM32 compatibility |
 | riscv64 | linux/riscv64 | Arch Linux RISC-V | Both variants passed real emulated CI |
 | powerpc64le | linux/ppc64le | Arch POWER | Signed-package adapter; emulated acceptance pending |
 
@@ -143,6 +143,9 @@ Both were explicitly approved on 2026-12-29. Their rootfs is assembled from sign
 packages, not an existing third-party image, unsigned rootfs or converted ISO.
 Repository databases only locate candidates; signatures and signed package
 metadata establish trust. Pacman enforces dependency versions inside Docker.
+ArchPOWER additionally pins the explicitly approved renewed Baldeck key
+`8D3D6CE8D4F0625F4D7109022205B7A06C2656A3` and Techflash key
+`DE9D1B4851C66CCD9994459CFBB374D5D026D9DA`; other identities are not accepted.
 The build records exact upstream digests and source URLs in
 `/usr/share/arch-docker-images/provenance.json`.
 
@@ -198,7 +201,7 @@ of free disk, and exports both tested images. Smoke tests install signed
 dependencies and build a tiny fixture inside disposable containers.
 The default architecture remains aarch64; specify x86_64 on an AMD64 host.
 
-Validation on 2026-12-29: 60 offline tests, shell syntax and workflow YAML parsing
+Validation on 2026-12-29: 61 offline tests, shell syntax and workflow YAML parsing
 passed after adding the signed-package adapters. Both AMD64 variants previously
 passed a real local native build, signed dependency
 installation, non-root fixture build and unsigned-package rejection, and the
@@ -208,7 +211,9 @@ passed updated AMD64/ARM64 native and RISC-V emulated builds, both variants and
 their runtime smoke tests. ARMv7 failed pacman's syscall sandbox under QEMU;
 PPC64LE failed repository downloads. Follow-up changes identify the project in
 HTTP requests, support Zstandard databases, and trial native ARM32 on ARM64.
-Those changes need fresh acceptance. No new GHCR publication or live failure
+Those changes need fresh acceptance. The ARM32 trial in run 52546117045 failed
+with `exec format error`; hosted ARM64 is not a native ARMv7 replacement.
+No new GHCR publication or live failure
 issue was performed. The separate validation-branch workflow has read-only
 permissions and never publishes images.
 
@@ -275,13 +280,12 @@ or run PR builds on that runner.
 bootstrap adapter, avoiding ISO conversion. Its server rejected Python's default
 User-Agent on both local and hosted networks; an identifying project agent works
 locally, and its Zstandard databases are now supported. Fresh hosted tests are needed.
-The `filesystem` package uses legacy signing identity
-`8D3D6CE8D4F0625F4D7109022205B7A06C2656A3`; it is currently rejected because only
-the current ArchPOWER key is approved. The upstream keyring package was verified
-with that approved current key and contains renewed legacy key material, but
-adding further trusted identities still requires explicit review.
-ARMv7's QEMU syscall-sandbox failure is not bypassed; a hosted ARM64 native ARM32
-compatibility trial runs separately without registering emulators.
+The `filesystem` package uses the legacy Baldeck identity; its renewed, unexpired
+key and the Techflash package key were subsequently reviewed and explicitly
+approved. They are now pinned separately; fresh PPC64LE acceptance is still needed.
+ARMv7's QEMU syscall-sandbox failure is not bypassed. The hosted ARM64 native
+ARM32 trial also failed, without registering emulators. A compatible native
+runner or a separately implemented full-system VM is required for ARMv7 acceptance.
 Never substitute unsigned inputs to make a release appear complete.
 
 **First publication:** GitHub may initially create the GHCR packages as private.

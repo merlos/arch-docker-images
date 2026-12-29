@@ -48,6 +48,10 @@ TARGETS = {
         "emulator": "ppc64le", "bootstrap": "signed-packages",
         "fingerprint": "D201F92AE42528456537C3F9B96775F34689694C",
         "key": "keys/archpower.asc",
+        "additional_keys": [
+            ["8D3D6CE8D4F0625F4D7109022205B7A06C2656A3", "keys/archpower-legacy.asc"],
+            ["DE9D1B4851C66CCD9994459CFBB374D5D026D9DA", "keys/archpower-techflash.asc"],
+        ],
         "repositories": [
             ["base-any", "https://repo.archlinuxpower.org/base/any"],
             ["base", "https://repo.archlinuxpower.org/base/powerpc64le"],
@@ -61,6 +65,10 @@ def target(architecture):
     if "blocked" in value:
         raise RuntimeError(f"{architecture} is gated: {value['blocked']}")
     return value
+
+
+def signing_keys(selected):
+    return [(selected["fingerprint"], selected["key"]), *selected.get("additional_keys", [])]
 
 
 def release_month(value):

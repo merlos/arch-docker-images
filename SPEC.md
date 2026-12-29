@@ -16,7 +16,7 @@ Arch Linux ARM-maintained containers.
 | --- | --- | --- | --- |
 | x86_64 | linux/amd64 | Arch Linux | Enabled, GitHub native x86 runner; both variants passed local native tests |
 | aarch64 | linux/arm64 | Arch Linux ARM | Enabled, GitHub native ARM runner |
-| armv7h | linux/arm/v7 | Arch Linux ARM | QEMU user-mode blocked by syscall sandbox; native compatibility trial |
+| armv7h | linux/arm/v7 | Arch Linux ARM | Blocked: QEMU syscall sandbox; hosted ARM64 lacks ARM32 compatibility |
 | riscv64 | linux/riscv64 | Arch Linux RISC-V | Both variants passed real emulated validation CI |
 | powerpc64le | linux/ppc64le | Arch POWER | Signed-package adapter; real emulated acceptance pending |
 
@@ -73,10 +73,24 @@ explicitly approved these signing identities on 2026-12-29:
   https://github.com/kth5/archpower/tree/master/archpower-keyring.
   Packages come from https://repo.archlinuxpower.org/base/{any,powerpc64le}.
 
-Minimal public keys are vendored from the independent HTTPS Ubuntu keyserver.
+The user subsequently approved two additional ArchPOWER package identities:
+Alexander Baldeck's renewed legacy key
+`8D3D6CE8D4F0625F4D7109022205B7A06C2656A3` and Michael "Techflash" Garofalo's
+`DE9D1B4851C66CCD9994459CFBB374D5D026D9DA`. Both are explicitly listed in the
+upstream trusted-key file and in the keyring package verified with the approved
+current Baldeck key. Their minimal public exports are vendored separately;
+renewed, unexpired legacy material is used, not the stale expired keyserver copy.
+The unrelated `pacman@localhost` master key in that package is never imported into
+our build/runtime trust. Bootstrap signatures must match one of the three exact
+approved identities and schema-2 provenance records the actual signer per package.
+Runtime directly certifies the same explicit list, never all keyring identities.
+
+Initial public keys are vendored from the independent HTTPS Ubuntu keyserver;
+the additional ArchPOWER exports use its independently reviewed upstream keyring.
 Unsigned repository databases are bounded discovery hints, not authenticated
 metadata. Download and verify each package/signature with the exact pinned primary
-identity before reading its PKGINFO or payload. Signed PKGINFO supplies dependencies
+identity (or an explicitly approved additional ArchPOWER identity) before reading
+its PKGINFO or payload. Signed PKGINFO supplies dependencies
 and confirms package name, architecture and virtual providers. Never execute host
 recipes. Resolve base/pacman/GnuPG plus their dependency closure (at most 512
 packages, 2 GiB downloaded, 8 GiB merged payload). Merge tar bytes without host
@@ -89,7 +103,7 @@ the seed files with a signature-required db-only/no-scriptlet transaction, then
 reinstalls them with normal upstream scriptlets/hooks. Both transactions enforce
 dependency versions; discovery does not claim version compatibility. Perform the
 normal signed upgrade afterwards. Directly certify the approved package signer,
-not weak historical keyring certifications. Other signers fail closed.
+not weak historical keyring certifications. Unapproved signers fail closed.
 Schema-2 provenance lists every package and signature URL/digest/signer, discovery
 DB digests, and the sanitized rootfs digest. It never mislabels the assembled
 rootfs as having an upstream detached signature.
@@ -131,6 +145,9 @@ native ARM32 compatibility without registering QEMU. Native local scripts may
 accept an ARM64 host for ARMv7, but Docker must actually execute 32-bit ARM
 userspace and both smoke tests must pass. Word size and package CARCH are checked,
 rather than assuming a native ARM64 kernel reports `armv7l` via uname.
+The native-compatibility trial in run 52546117045 failed with `exec format error`.
+Do not use hosted ARM64 as an accepted native ARMv7 replacement. A suitable native
+runner or a reviewed full-system emulation implementation is still needed.
 Preserve
 package signing with `Required TrustedOnly DatabaseOptional`; upstream package
 databases are unsigned. Require trusted signatures for local and remote packages.

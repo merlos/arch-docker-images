@@ -6,16 +6,25 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import shutil
 import tarfile
 import tempfile
-from architectures import target
+from architectures import signing_keys, target
 from fetch import (ROOT, MAX_DOWNLOAD, MAX_EXPANDED, MAX_ENTRIES, download, gpg,
                    normalized, sanitize, upstream_archive, validate_key_records,
                    validate_signature_status)
 
 MAX_PACKAGES = 512
 METADATA = {".PKGINFO", ".BUILDINFO", ".MTREE", ".INSTALL"}
+
+
+def signature_identity(status, fingerprints):
+    for fingerprint in fingerprints:
+        try:
+            validate_signature_status(status, fingerprint)
+            return fingerprint
+        except RuntimeError:
+            continue
+    raise RuntimeError("signature is invalid or not from an explicitly approved package signer")
 
 
 def dependency_name(value):
@@ -129,7 +138,9 @@ def assemble(paths, destination, staging):
 def bootstrap(output, architecture, execution):
     selected = target(architecture)
     fingerprint = selected["fingerprint"]
-    key = ROOT / selected["key"]
+    keys = signing_keys(selected)
+    fingerprints = [identity for identity, _ in keys]
+    public_keys = b"".join((ROOT / path).read_bytes() for _, path in keys)
     output.mkdir(mode=0o700)
     packages = output / "bootstrap-packages"
     packages.mkdir()
@@ -137,9 +148,11 @@ def bootstrap(output, architecture, execution):
         staging = Path(temp)
         home = staging / "gnupg"
         home.mkdir(mode=0o700)
-        validate_key_records(gpg(home, "--with-colons", "--import-options", "show-only",
-                                 "--import", str(key)), fingerprint)
-        gpg(home, "--import", str(key))
+        for identity, path in keys:
+            key = ROOT / path
+            validate_key_records(gpg(home, "--with-colons", "--import-options", "show-only",
+                                     "--import", str(key)), identity)
+            gpg(home, "--import", str(key))
         catalog, repositories = [], []
         for index, (name, base) in enumerate(selected["repositories"]):
             url = base + "/" + name + ".db"
@@ -165,15 +178,15 @@ def bootstrap(output, architecture, execution):
                 sig_digest, _ = download(url + ".sig", signature, 64 * 1024, url)
                 digest, size = download(url, path, min(MAX_DOWNLOAD - total, 512 * 1024**2), url)
                 total += size
-                validate_signature_status(gpg(home, "--status-fd", "1", "--verify",
-                                              str(signature), str(path)), fingerprint)
+                signer = signature_identity(gpg(home, "--status-fd", "1", "--verify",
+                                                 str(signature), str(path)), fingerprints)
                 info = package_info(path, name, selected["carch"])
                 installed[name] = info
                 pending.extend(info.get("depend", []))
                 records.append({"name": name, "version": info["pkgver"][0], "url": url,
                                 "sha256": digest, "bytes": size, "signature_url": url + ".sig",
                                 "signature_sha256": sig_digest,
-                                "signer_primary_fingerprint": fingerprint})
+                                "signer_primary_fingerprint": signer})
             requested = dependency_name(request)
             if requested != name and not any(
                     dependency_name(p) == requested for p in info.get("provides", [])):
@@ -189,11 +202,12 @@ def bootstrap(output, architecture, execution):
             "distribution": selected["distribution"], "execution_mode": execution,
             "signer_primary_fingerprint": fingerprint, "packages": records,
             "repositories": repositories,
-            "public_key_sha256": hashlib.sha256(key.read_bytes()).hexdigest(),
+            "approved_signers": fingerprints,
+            "public_key_sha256": hashlib.sha256(public_keys).hexdigest(),
             "sanitized_rootfs_sha256": digest, "archive_entries": count,
             "expanded_bytes": expanded, "verified_at": datetime.now(timezone.utc).isoformat(),
             "sanitization": "Verified package payloads only; standard rootfs sanitization before Docker ADD.",
         }
         (output / "provenance.json").write_text(json.dumps(record, indent=2) + "\n")
-        shutil.copyfile(key, output / "upstream.asc")
+        (output / "upstream.asc").write_bytes(public_keys)
     print("Verified signed-package Docker context prepared.", flush=True)

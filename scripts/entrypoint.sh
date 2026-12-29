@@ -12,7 +12,8 @@ if [[ $(id -u) == 0 ]]; then
       pacman-key --populate archlinux
     elif [[ $PACKAGE_KEYRING == direct ]]; then
       pacman-key --add /usr/share/arch-docker-images/upstream.asc
-      pacman-key --lsign-key "$UPSTREAM_FINGERPRINT"
+      read -ra fingerprints <<< "${UPSTREAM_FINGERPRINTS:-$UPSTREAM_FINGERPRINT}"
+      pacman-key --lsign-key "${fingerprints[@]}"
     else
       exit 1
     fi

@@ -32,13 +32,28 @@ def archive(path, entries):
 
 
 class PackageBootstrap(unittest.TestCase):
+    def test_only_explicitly_approved_package_signers_pass(self):
+        selected = architectures.target("powerpc64le")
+        approved = [identity for identity, _ in architectures.signing_keys(selected)]
+        for identity in approved:
+            status = f"[GNUPG:] VALIDSIG {identity} 2026-12-29 1 0 4 0 1 8 00 {identity}\n"
+            self.assertEqual(packages.signature_identity(status, approved), identity)
+            for suffix in ("[GNUPG:] EXPKEYSIG key signer\n", "[GNUPG:] REVKEYSIG key signer\n"):
+                with self.assertRaises(RuntimeError):
+                    packages.signature_identity(status + suffix, approved)
+        unapproved = "5E8F266C9F31E41DEBFBDC7C80701B1A8BC1A35B"
+        status = f"[GNUPG:] VALIDSIG {unapproved} 2026-12-29 1 0 4 0 1 8 00 {unapproved}\n"
+        with self.assertRaises(RuntimeError):
+            packages.signature_identity(status, approved)
+
     def test_reviewed_keys_are_exact_and_public(self):
         for name in ("riscv64", "powerpc64le"):
             selected = architectures.target(name)
-            with self.subTest(name=name), tempfile.TemporaryDirectory() as home:
-                text = fetch.gpg(Path(home), "--with-colons", "--import-options", "show-only",
-                                 "--import", str(ROOT / selected["key"]))
-                fetch.validate_key_records(text, selected["fingerprint"])
+            for identity, path in architectures.signing_keys(selected):
+                with self.subTest(name=name, identity=identity), tempfile.TemporaryDirectory() as home:
+                    text = fetch.gpg(Path(home), "--with-colons", "--import-options", "show-only",
+                                     "--import", str(ROOT / path))
+                    fetch.validate_key_records(text, identity)
 
     def test_database_is_discovery_only_and_rejects_unsafe_filenames(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -143,6 +158,7 @@ class PackageBootstrap(unittest.TestCase):
     def test_package_inventory_checks_origins_signers_and_completeness(self):
         selected = architectures.target("powerpc64le")
         value = {"bootstrap_method": "signed-packages", "distribution": selected["distribution"],
+                 "approved_signers": [identity for identity, _ in architectures.signing_keys(selected)],
                  "packages": []}
         for name in ("base", "pacman", "gnupg"):
             url = selected["repositories"][0][1] + "/" + name + ".pkg.tar.zst"

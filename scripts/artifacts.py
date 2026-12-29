@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import re
 import sys
-from architectures import target
+from architectures import signing_keys, target
 
 FILES = ("base.tar.gz", "base.id", "base-devel.tar.gz", "base-devel.id", "provenance.json")
 
@@ -55,6 +55,9 @@ def check_packages(value, selected):
     if not isinstance(packages, list) or not 1 <= len(packages) <= 512:
         raise RuntimeError("invalid bootstrap package inventory")
     names = set()
+    approved = [identity for identity, _ in signing_keys(selected)]
+    if value.get("approved_signers") != approved:
+        raise RuntimeError("invalid approved package signer inventory")
     for package in packages:
         name, url = package.get("name", ""), package.get("url", "")
         filename = url.rsplit("/", 1)[-1]
@@ -62,7 +65,7 @@ def check_packages(value, selected):
                 or not any(url == base + "/" + filename for _, base in selected["repositories"])
                 or not re.fullmatch(r"[a-zA-Z0-9@_+.:-]+\.pkg\.tar\.zst", filename)
                 or package.get("signature_url") != url + ".sig"
-                or package.get("signer_primary_fingerprint") != selected["fingerprint"]
+                or package.get("signer_primary_fingerprint") not in approved
                 or type(package.get("bytes")) is not int or not 0 < package["bytes"] <= 512 * 1024**2):
             raise RuntimeError("invalid bootstrap package source/identity")
         names.add(name)

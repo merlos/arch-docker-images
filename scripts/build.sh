@@ -29,18 +29,20 @@ cp "$root/Dockerfile" "$root/.dockerignore" "$context/"
 cp "$root/scripts/entrypoint.sh" "$root/scripts/setup.sh" "$context/"
 mkdir -p "$context/bootstrap-packages"
 python3 - "$root/scripts" "$architecture" > "$context/target.env" <<'PY'
+import shlex
 import sys
 sys.path.insert(0, sys.argv[1])
-from architectures import target
+from architectures import signing_keys, target
 selected = target(sys.argv[2])
 for name, value in (
     ("EXPECTED_HOST", selected["host"]),
     ("EXPECTED_CARCH", selected["carch"]),
     ("UPSTREAM_FINGERPRINT", selected["fingerprint"]),
+    ("UPSTREAM_FINGERPRINTS", " ".join(identity for identity, _ in signing_keys(selected))),
     ("PACKAGE_KEYRING", selected.get("package_keyring", "direct")),
     ("BOOTSTRAP_METHOD", selected.get("bootstrap", "rootfs")),
 ):
-    print(f"{name}={value}")
+    print(f"{name}={shlex.quote(value)}")
 PY
 build_id="${GITHUB_SHA:-local}-${GITHUB_RUN_ID:-$$}-${GITHUB_RUN_ATTEMPT:-1}"
 for variant in base base-devel; do
