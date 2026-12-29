@@ -112,11 +112,12 @@ class SystemEmulation(unittest.TestCase):
         self.assertNotIn("extractall", fetcher)
         self.assertNotIn(".extract(", fetcher)
 
-    def test_workflows_use_system_emulation_for_armv7_only(self):
+    def test_workflows_do_not_schedule_deferred_armv7(self):
         for name in ("publish", "validate"):
             text = (ROOT / f".github/workflows/{name}.yml").read_text()
-            self.assertIn("matrix.architecture != 'armv7h'", text)
-            self.assertIn('scripts/system.sh "$RUNNER_TEMP/arch-images"', text)
+            self.assertNotIn("armv7h", text)
+            self.assertNotIn("scripts/system.sh", text)
+            self.assertNotIn("ARCH_IMAGES_ARMV7_ENABLED", text)
         build = (ROOT / "scripts/build.sh").read_text()
         self.assertIn("user-mode cannot enforce pacman seccomp", build)
         self.assertIn('value["emulation"] = record', build)

@@ -58,6 +58,9 @@ TARGETS = {
         ],
     },
 }
+# ARMv7 metadata remains available to the archived experimental tooling and to
+# preserve existing registry platforms, but is not a selectable release target.
+ACTIVE_TARGETS = tuple(name for name in TARGETS if name != "armv7h")
 
 
 def target(architecture):
@@ -77,19 +80,21 @@ def release_month(value):
     return value
 
 
-def plan(selection, month, refresh=False, enable_armv7=False):
-    # "all" means the entire catalog. Unsupported targets are explicit failed
+def plan(selection, month, refresh=False):
+    # "all" means the active catalog. Unsupported targets are explicit failed
     # hosted-runner legs, not silently omitted or queued on nonexistent hardware.
-    names = list(TARGETS) if selection == "all" else [name.strip() for name in selection.split(",")]
+    names = list(ACTIVE_TARGETS) if selection == "all" else [name.strip() for name in selection.split(",")]
     if not names or len(names) != len(set(names)):
         raise ValueError("select unique architecture names or all")
     matrix = []
     for name in names:
         if name not in TARGETS:
             raise ValueError(f"unknown architecture: {name}")
+        if name not in ACTIVE_TARGETS:
+            raise ValueError(f"{name} is deferred; see docs/armv7-attempts.md")
         value = TARGETS[name]
         blocked = value.get("blocked", "")
-        emulated = bool(value.get("emulator")) and not (name == "armv7h" and enable_armv7)
+        emulated = bool(value.get("emulator"))
         matrix.append({"architecture": name,
                        "runner": "ubuntu-24.04" if blocked or emulated else value["runner"],
                        "execution": "emulated" if emulated else "native",
@@ -107,11 +112,9 @@ def main():
     parser.add_argument("--architectures", default="all")
     parser.add_argument("--month", default="")
     parser.add_argument("--refresh", action="store_true")
-    parser.add_argument("--enable-armv7", action="store_true",
-                        help="include the opt-in native ARMv7 runner in all")
     parser.add_argument("--github-output", type=Path)
     args = parser.parse_args()
-    value = plan(args.architectures, args.month, args.refresh, args.enable_armv7)
+    value = plan(args.architectures, args.month, args.refresh)
     if args.github_output:
         with args.github_output.open("a") as output:
             for key, item in value.items():

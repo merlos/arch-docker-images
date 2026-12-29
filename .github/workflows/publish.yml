@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       architectures:
-        description: 'all five targets, or comma-separated names; native/emulated builds, independent failures'
+        description: 'all four targets (x86_64,aarch64,riscv64,powerpc64le), or comma-separated names'
         type: string
         default: all
       release_month:
@@ -63,11 +63,9 @@ jobs:
           RELEASE_MONTH: ${{ inputs.release_month }}
           REFRESH: ${{ inputs.refresh || false }}
           EVENT: ${{ github.event_name }}
-          ARMV7_ENABLED: ${{ vars.ARCH_IMAGES_ARMV7_ENABLED }}
         run: |
           flags=()
           if [[ $REFRESH == true || $EVENT != workflow_dispatch ]]; then flags+=(--refresh); fi
-          if [[ $ARMV7_ENABLED == true ]]; then flags+=(--enable-armv7); fi
           python3 scripts/architectures.py --architectures "$ARCHITECTURES" \
             --month "$RELEASE_MONTH" "${flags[@]}" --github-output "$GITHUB_OUTPUT"
 
@@ -96,7 +94,7 @@ jobs:
             exit 1
           fi
       - name: Set up isolated CI emulation
-        if: matrix.execution == 'emulated' && matrix.blocked == '' && matrix.architecture != 'armv7h'
+        if: matrix.execution == 'emulated' && matrix.blocked == ''
         uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
         with:
           image: tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
@@ -106,12 +104,7 @@ jobs:
         env:
           ARCHITECTURE: ${{ matrix.architecture }}
           BUILD_EXECUTION: ${{ matrix.execution }}
-        run: |
-          if [[ $ARCHITECTURE == armv7h && $BUILD_EXECUTION == emulated ]]; then
-            scripts/system.sh "$RUNNER_TEMP/arch-images"
-          else
-            scripts/build.sh "$RUNNER_TEMP/arch-images" "$ARCHITECTURE"
-          fi
+        run: scripts/build.sh "$RUNNER_TEMP/arch-images" "$ARCHITECTURE"
       - name: Retain tested images and verification record
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

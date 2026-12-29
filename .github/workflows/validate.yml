@@ -37,7 +37,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up isolated CI emulation
-        if: matrix.execution == 'emulated' && matrix.architecture != 'armv7h'
+        if: matrix.execution == 'emulated'
         uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130
         with:
           image: tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
@@ -47,12 +47,7 @@ jobs:
         env:
           ARCHITECTURE: ${{ matrix.architecture }}
           BUILD_EXECUTION: ${{ matrix.execution }}
-        run: |
-          if [[ $ARCHITECTURE == armv7h && $BUILD_EXECUTION == emulated ]]; then
-            scripts/system.sh "$RUNNER_TEMP/arch-images"
-          else
-            scripts/build.sh "$RUNNER_TEMP/arch-images" "$ARCHITECTURE"
-          fi
+        run: scripts/build.sh "$RUNNER_TEMP/arch-images" "$ARCHITECTURE"
       - name: Keep tested images
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -66,12 +61,4 @@ jobs:
             ${{ runner.temp }}/arch-images/checksums.json
           if-no-files-found: error
           compression-level: 0
-          retention-days: 3
-      - name: Keep ARM VM diagnostics
-        if: always() && matrix.architecture == 'armv7h'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: arm-vm-console
-          path: ${{ runner.temp }}/arch-images/vm-console.log
-          if-no-files-found: ignore
           retention-days: 3

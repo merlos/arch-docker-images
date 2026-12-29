@@ -2,7 +2,9 @@
 
 This standalone project builds generic Arch-family container images from
 signed upstream root filesystems or individually signed packages. Read `SPEC.md`.
-x86_64/aarch64 use rootfs adapters; armv7h uses full-system emulated CI or an opt-in native runner.
+x86_64/aarch64 use rootfs adapters. ARMv7 is deferred by user request:
+exclude it from all release/validation selections and reject explicit dispatches.
+Keep experimental code; investigation history is in `docs/armv7-attempts.md`.
 riscv64/powerpc64le use signed-package adapters, not unsigned rootfs or ISO inputs;
 their real build acceptance must be recorded separately from implementation.
 Run 52543735106 passed AMD64/ARM64 native and RISC-V emulated builds/tests.
@@ -13,9 +15,10 @@ Run 52546117045's hosted ARM64 lacked ARM32 compatibility (`exec format error`).
 Run 52546872865 passed native ARM32 on another assigned ARM64 runner, along with
 AMD64/ARM64 native and RISC-V/PPC64LE emulated builds. Compatibility is host-dependent;
 do not assume all hosted ARM64 machines can execute ARM32.
-`all` accounts for all five targets: unavailable targets fail independently on
+`all` accounts for four active targets (x86_64, aarch64, riscv64, powerpc64le):
+unavailable targets fail independently on
 hosted runners and notify the owner, without blocking successful publication.
-AMD64/ARM64 use native CI. ARMv7 defaults to full-system emulated CI, with opt-in native testing.
+AMD64/ARM64 use native CI. No ARMv7 job or native opt-in is active.
 RISC-V/PPC64LE use emulated CI. The user approved both pinned signing identities
 and a validation-only branch push on 2026-12-29. No permission to push main or
 publish follows from validation approval. `.github/workflows/validate.yml` has
@@ -24,7 +27,7 @@ The user also explicitly approved ArchPOWER's renewed legacy Baldeck and Techfla
 package keys (full fingerprints in SPEC.md). Trust exactly the three approved
 ArchPOWER keys, never the unrelated pacman@localhost master key or an entire
 discovered keyring. Record each package's actual signer.
-The user approved implementing full-system ARMv7 emulation. `scripts/system.sh`
+The retained, unaccepted full-system ARMv7 experiment was user-approved. `scripts/system.sh`
 runs only on isolated x86_64 GitHub runners. Its private helper is built from
 verified AMD64 scratch inputs and signed Arch packages; no third-party image,
 privilege, KVM, host emulator installation, host socket, home or credentials.

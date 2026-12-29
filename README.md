@@ -5,8 +5,7 @@ Generic containers built from a signature-verified
 [Arch Linux ARM root filesystem](https://archlinuxarm.org/about/downloads), or
 individually authenticated RISC-V/ArchPOWER packages.
 No third-party base image or device-specific kernel. AMD64/ARM64 CI runs natively;
-ARMv7 CI uses full-system QEMU; RISC-V/PPC64LE use user-mode QEMU.
-An optional native ARMv7 runner is available.
+RISC-V/PPC64LE CI uses user-mode QEMU.
 
 These are **project-maintained images**, not Docker Official Images or
 containers maintained by Arch Linux ARM.
@@ -15,13 +14,13 @@ containers maintained by Arch Linux ARM.
 | --- | --- | --- | --- |
 | x86_64 | linux/amd64 | Arch Linux | Enabled; both variants passed local native tests |
 | aarch64 | linux/arm64 | Arch Linux ARM | Enabled |
-| armv7h | linux/arm/v7 | Arch Linux ARM | Full-system emulation acceptance pending; native ARM32 trial passed on one hosted ARM64 |
 | riscv64 | linux/riscv64 | Arch Linux RISC-V | Both variants passed real emulated CI |
 | powerpc64le | linux/ppc64le | Arch POWER | Both variants passed real emulated CI |
 
-The goal is all five platforms. `architectures=all` accounts for **every target**:
-unavailable targets fail independently with a reason, rather than being omitted.
-The catalog does **not** imply that all five platforms have passed real builds.
+`architectures=all` selects these **four active targets**. Failures remain
+independent and do not prevent successful architecture pairs from publishing.
+ARMv7 is deferred and cannot be selected for release or validation.
+See [ARMv7 attempts and failures](docs/armv7-attempts.md) for the investigation.
 
 ## Images
 
@@ -192,8 +191,6 @@ python3 -m unittest discover -s tests -v
 scripts/build.sh /path/to/NEW-output-directory
 # On a native x86_64 host:
 scripts/build.sh /path/to/another-NEW-output-directory x86_64
-# On a native armv7l host:
-scripts/build.sh /path/to/armv7-NEW-output-directory armv7h
 ```
 
 The native build downloads a rootfs (roughly 128 MB for AMD64, 800 MB for ARM64)
@@ -215,8 +212,9 @@ HTTP requests, support Zstandard databases, and trial native ARM32 on ARM64.
 Run [52546872865](https://github.com/merlos/arch-docker-images/actions/runs/52546872865)
 subsequently passed AMD64/ARM64, RISC-V/PPC64LE, and the separate native ARM32
 trial. The latter previously failed on another hosted ARM64 machine, so native
-ARM32 compatibility cannot be assumed across the runner pool. The full-system
-ARMv7 implementation still needs real CI acceptance.
+ARM32 compatibility cannot be assumed across the runner pool. ARMv7 is now
+deferred; its subsequent full-system failures are recorded in
+[docs/armv7-attempts.md](docs/armv7-attempts.md).
 No new GHCR publication or live failure
 issue was performed. The separate validation-branch workflow has read-only
 permissions and never publishes images.
@@ -257,7 +255,7 @@ To add missing platforms, dispatch **Build and publish Arch images** from `main`
 
 ```sh
 gh workflow run publish.yml --ref main \
-  -f architectures=armv7h \
+  -f architectures=powerpc64le \
   -f release_month=2026-03 \
   -f refresh=false
 ```
@@ -273,21 +271,6 @@ Aliases cannot move atomically; use immutable revision tags for a consistent pai
 If alias updates were interrupted, retry the relevant complete architecture pairs
 with a new run/attempt; immutable tags are never overwritten.
 
-**ARMv7 runner:** provision an isolated native `armv7l` Linux runner with Docker,
-GnuPG and Python 3.11+, labeled `self-hosted`, `Linux`, `arch-images-armv7`.
-Set repository variable `ARCH_IMAGES_ARMV7_ENABLED=true` to include it in `all`.
-Without that variable, ARMv7 builds and tests under full-system QEMU on a hosted AMD64 runner,
-including when explicitly requested. Never expose a persistent secret-bearing host
-or run PR builds on that runner.
-
-**Pending acceptance (2026-12-29):** ARMv7 uses a full-system VM because QEMU
-user-mode cannot enforce pacman's syscall sandbox. The private CI helper starts
-from our verified AMD64 bootstrap and signed packages, and boots a verified ARM
-kernel/rootfs. Docker builds and normal runtime smoke tests execute inside that
-ARM kernel. No host emulator installation, privilege, KVM, host Docker socket,
-home or credentials are supplied. The VM's Docker API stays inside the helper's
-private network. Provenance identifies full-system execution and its signed boot
-inputs. This path is implemented but not yet accepted by real CI.
 Never substitute unsigned inputs to make a release appear complete.
 
 **First publication:** GitHub may initially create the GHCR packages as private.

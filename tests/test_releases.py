@@ -37,19 +37,12 @@ def index(members, month="2026-03"):
 class Catalog(unittest.TestCase):
     def test_available_runner_selection_and_gates(self):
         rows = architectures.plan("all", "2026-03")["matrix"]["include"]
-        self.assertEqual([row["architecture"] for row in rows], list(architectures.TARGETS))
+        self.assertEqual([row["architecture"] for row in rows],
+                         ["x86_64", "aarch64", "riscv64", "powerpc64le"])
         self.assertEqual([row["architecture"] for row in rows if not row["blocked"]],
-                         list(architectures.TARGETS))
+                          list(architectures.ACTIVE_TARGETS))
         self.assertTrue(all(row["runner"] == "ubuntu-24.04" for row in rows if row["blocked"]))
-        arm = next(row for row in rows if row["architecture"] == "armv7h")
-        self.assertEqual((arm["execution"], arm["runner"], arm["emulator"]),
-                         ("emulated", "ubuntu-24.04", "arm"))
-        enabled = architectures.plan("all", "2026-03", enable_armv7=True)["matrix"]["include"]
-        self.assertEqual([row["architecture"] for row in enabled if not row["blocked"]],
-                         list(architectures.TARGETS))
-        arm = next(row for row in enabled if row["architecture"] == "armv7h")
-        self.assertEqual(arm["execution"], "native")
-        self.assertEqual(arm["runner"], ["self-hosted", "Linux", "arch-images-armv7"])
+        self.assertNotIn("armv7h", architectures.ACTIVE_TARGETS)
         self.assertEqual(architectures.target("armv7h")["platform"], "linux/arm/v7")
         for name in ("riscv64", "powerpc64le"):
             with self.subTest(name=name):
@@ -61,8 +54,9 @@ class Catalog(unittest.TestCase):
             architectures.plan("aarch64,aarch64", "2026-03")
         with self.assertRaises(ValueError):
             architectures.plan("unknown", "2026-03")
-        self.assertEqual(architectures.plan("armv7h", "2026-03")["matrix"]["include"][0]["execution"],
-                         "emulated")
+        for selection in ("armv7h", "aarch64,armv7h"):
+            with self.assertRaisesRegex(ValueError, "deferred"):
+                architectures.plan(selection, "2026-03")
 
     def test_month_validation(self):
         for value in ("2026-00", "2026-13", "26-03", "2026-3", "2026-03\n", "0000-03"):
@@ -454,7 +448,8 @@ class Notifications(unittest.TestCase):
         failed, body = notify.report(jobs, self.needs(), "2026-12", "123", "2")
         self.assertTrue(failed)
         self.assertIn("publish: success", body)
-        self.assertIn("architectures=x86_64,armv7h,riscv64,powerpc64le", body)
+        self.assertIn("architectures=x86_64,riscv64,powerpc64le", body)
+        self.assertNotIn("armv7h", body)
         self.assertIn("release_month=2026-12", body)
         self.assertIn("refresh=false", body)
         self.assertIn("/attempts/2", body)
@@ -469,9 +464,9 @@ class Notifications(unittest.TestCase):
         self.assertNotIn("riscv64", body)
 
     def test_emulated_success_is_not_reported_as_native(self):
-        needs = self.needs("armv7h")
+        needs = self.needs("riscv64")
         needs["build"]["result"] = "success"
-        failed, body = notify.report([{"name": "build (armv7h)", "conclusion": "success"}],
+        failed, body = notify.report([{"name": "build (riscv64)", "conclusion": "success"}],
                                      needs, "2026-12", "123", "1")
         self.assertFalse(failed)
         self.assertIn("uploaded (emulated)", body)
@@ -525,7 +520,7 @@ class Notifications(unittest.TestCase):
         needs["prepare"] = {"result": "failure", "outputs": {"matrix": ""}}
         failed, body = notify.report([], needs, "unresolved", "123", "1")
         self.assertTrue(failed)
-        for name in architectures.TARGETS:
+        for name in architectures.ACTIVE_TARGETS:
             self.assertIn(f"`{name}`", body)
         self.assertIn("release_month=YYYY-MM", body)
 

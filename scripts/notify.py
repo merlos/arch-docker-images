@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 
-from architectures import TARGETS, release_month
+from architectures import ACTIVE_TARGETS, TARGETS, release_month
 
 REPOSITORY = "merlos/arch-docker-images"
 
@@ -27,8 +27,8 @@ def api(endpoint, payload=None):
 def report(jobs, needs, month, run_id, attempt):
     raw_matrix = needs.get("prepare", {}).get("outputs", {}).get("matrix")
     matrix = json.loads(raw_matrix) if raw_matrix else {
-        "include": [{"architecture": name, "blocked": value.get("blocked", "")}
-                    for name, value in TARGETS.items()]}
+        "include": [{"architecture": name, "blocked": TARGETS[name].get("blocked", "")}
+                    for name in ACTIVE_TARGETS]}
     selected = {row["architecture"]: row for row in matrix["include"]}
     outcomes = {}
     for job in jobs:

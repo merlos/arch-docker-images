@@ -5,8 +5,8 @@
 Publish generic userspace images to `ghcr.io/merlos/archlinux`: `base` and
 `base-devel`, with ARM-only compatibility publication to
 `ghcr.io/merlos/archlinuxarm`. No device-specific kernels, boot images,
-Snapdragon-specific variants. AMD64/ARM64 CI is native; ARMv7/RISC-V/PPC64LE use
-emulated CI, with optional native ARMv7 testing.
+Snapdragon-specific variants. AMD64/ARM64 CI is native; RISC-V/PPC64LE use
+emulated CI. ARMv7 is deferred.
 These are project-maintained images, not Docker Official Images or upstream
 Arch Linux ARM-maintained containers.
 
@@ -16,14 +16,15 @@ Arch Linux ARM-maintained containers.
 | --- | --- | --- | --- |
 | x86_64 | linux/amd64 | Arch Linux | Enabled, GitHub native x86 runner; both variants passed local native tests |
 | aarch64 | linux/arm64 | Arch Linux ARM | Enabled, GitHub native ARM runner |
-| armv7h | linux/arm/v7 | Arch Linux ARM | Full-system emulation implementation; CI acceptance pending; native ARM32 trial passed on one hosted ARM64 |
 | riscv64 | linux/riscv64 | Arch Linux RISC-V | Both variants passed real emulated validation CI |
 | powerpc64le | linux/ppc64le | Arch POWER | Both variants passed real emulated validation CI |
 
-Set repository variable `ARCH_IMAGES_ARMV7_ENABLED=true` only after provisioning
-an isolated native runner labeled `self-hosted`, `Linux`, `arch-images-armv7`.
-Without it, ARMv7 uses full-system QEMU on an isolated hosted AMD64 runner, including explicit
-`armv7h` dispatches. `all` selects all five catalog targets: missing bootstrap/trust
+`all` selects the four active targets above; explicit ARMv7 selections are
+rejected. ARMv7 metadata and experimental scripts remain for future investigation
+and preservation of existing registry platforms, not as a supported release path.
+The old `ARCH_IMAGES_ARMV7_ENABLED` variable no longer enables a CI job.
+See [docs/armv7-attempts.md](docs/armv7-attempts.md) for attempts and failures.
+Missing bootstrap/trust
 prerequisites fail independently on hosted runners rather than silently disappearing.
 Never schedule untrusted PR builds on self-hosted runners.
 New signing identities require explicit human review and vendored public keys.
@@ -130,7 +131,7 @@ SHA-256, source URLs, signer and verification time as provenance.
 Build natively on the selected host (`x86_64`, `aarch64` or `armv7l`) from `scratch`
 and the verified rootfs. Verify the selected package architecture
 (`x86_64`, `aarch64` or `armv7h`).
-For ARMv7/RISC-V/PPC64LE, an explicitly selected `emulated` execution mode may run on an
+For RISC-V/PPC64LE, an explicitly selected `emulated` execution mode may run on an
 isolated x86_64 GitHub runner. The user approved CI emulation on 2026-12-29.
 Pin `docker/setup-qemu-action` and the `tonistiigi/binfmt` helper by immutable IDs;
 register only the selected emulator. The helper's privileged registration is a
@@ -138,6 +139,9 @@ setup-only exception, never permission to run images/tests privileged or expose
 homes, sockets or credentials to them. Do not install local host emulation.
 Record execution mode in upstream provenance; native hardware acceptance remains
 separate. Emulation does not relax signature/TLS/sandbox requirements.
+The following ARMv7 notes describe retained experimental tooling only; no ARMv7
+release/validation job is active. Historical outcomes and the unresolved
+`mount: not found` boot failure are recorded in `docs/armv7-attempts.md`.
 Validation run 52543735106 passed AMD64/ARM64 natively and RISC-V under emulation.
 ARMv7 failed because QEMU user-mode cannot apply pacman's syscall filter; never
 disable that filter. A separate validation-only trial on hosted ARM64 tests
@@ -222,7 +226,7 @@ No available complete artifact means no publication. Corrupt artifacts fail
 closed rather than being silently omitted.
 
 The approved `validation/signed-package-bootstrap` branch runs the separate
-`validate.yml` workflow: hosted native AMD64/ARM64 and hosted emulated ARMv7/RISC-V/
+`validate.yml` workflow: hosted native AMD64/ARM64 and hosted emulated RISC-V/
 PPC64LE, independent failures, contents-read only, no registry login/publication,
 OIDC or self-hosted runners. The user approved committing/pushing this branch,
 not main or publication. Actual acceptance and download failures must be reported.
