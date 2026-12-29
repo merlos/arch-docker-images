@@ -280,7 +280,8 @@ def publish_repository(image, found, month, refresh, release, work):
             except RuntimeError as error:
                 raise RuntimeError(f"Images were pushed and signed, but anonymous access failed for {image}. "
                                    "Set the GHCR package visibility to Public; do not overwrite immutable tags.") from error
-    expected = {value["platform"] for value in TARGETS.values()}
+    expected = {value["platform"] for value in TARGETS.values()
+                if image != IMAGES[1] or value["distribution"] == "Arch Linux ARM"}
     missing = sorted(expected - set(merged["base"]))
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:

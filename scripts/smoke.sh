@@ -4,7 +4,13 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 architecture=${3:-aarch64}
 host=$(python3 -c 'import sys; sys.path.insert(0,sys.argv[1]); from architectures import target; print(target(sys.argv[2])["host"])' "$root/scripts" "$architecture")
-[[ $(uname -m) == "$host" ]] || { echo "Native $host Linux host required." >&2; exit 1; }
+execution=${BUILD_EXECUTION:-native}
+if [[ $execution == native ]]; then
+  [[ $(uname -m) == "$host" ]] || { echo "Native $host Linux host required." >&2; exit 1; }
+elif [[ $execution != emulated || ! $architecture =~ ^(armv7h|riscv64|powerpc64le)$ || $(uname -m) != x86_64 ]]; then
+  echo 'Unsupported smoke-test execution mode or host.' >&2
+  exit 1
+fi
 image=$1
 variant=$2
 state=$(mktemp -d)
@@ -71,4 +77,4 @@ PKGBUILD
     ! pacman -Q arch-image-smoke >/dev/null 2>&1
 fi
 SMOKE
-echo "$variant native smoke passed: signed dependencies, platform and required signature policy."
+echo "$variant $execution smoke passed: signed dependencies, platform and required signature policy."

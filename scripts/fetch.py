@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify and sanitize an upstream rootfs without extracting it on the host."""
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import gzip
 import hashlib
@@ -24,19 +25,23 @@ MAX_ENTRIES = 500_000
 
 
 class StrictRedirect(urllib.request.HTTPRedirectHandler):
+    def __init__(self, origin=MIRROR):
+        super().__init__()
+        self.origin = urllib.parse.urlsplit(origin).netloc
+
     def redirect_request(self, request, response, code, message, headers, url):
         parsed = urllib.parse.urlsplit(url)
-        if parsed.scheme != "https" or parsed.netloc != urllib.parse.urlsplit(MIRROR).netloc:
+        if parsed.scheme != "https" or parsed.netloc != self.origin:
             raise RuntimeError("refusing off-origin or insecure upstream redirect")
         return super().redirect_request(request, response, code, message, headers, url)
 
 
-def download(url, destination, limit):
+def download(url, destination, limit, origin=MIRROR):
     parsed = urllib.parse.urlsplit(url)
-    if parsed.scheme != "https" or parsed.netloc != urllib.parse.urlsplit(MIRROR).netloc:
+    if parsed.scheme != "https" or parsed.netloc != urllib.parse.urlsplit(origin).netloc:
         raise RuntimeError("upstream URL must use the reviewed HTTPS mirror")
     digest, size = hashlib.sha256(), 0
-    opener = urllib.request.build_opener(StrictRedirect())
+    opener = urllib.request.build_opener(StrictRedirect(origin))
     request = urllib.request.Request(url, headers={"Accept-Encoding": "identity", "Cache-Control": "no-cache"})
     with opener.open(request, timeout=120) as response, destination.open("xb") as output:
         if response.headers.get("Content-Encoding", "identity") != "identity":
@@ -61,7 +66,7 @@ def gpg(home, *args):
     return result.stdout
 
 
-def validate_key_records(text):
+def validate_key_records(text, fingerprint=FINGERPRINT):
     primary, fingerprints = False, []
     for line in text.splitlines():
         fields = line.split(":")
@@ -76,11 +81,11 @@ def validate_key_records(text):
         elif fields[0] == "fpr" and primary:
             fingerprints.append(fields[9])
             primary = False
-    if fingerprints != [FINGERPRINT]:
+    if fingerprints != [fingerprint]:
         raise RuntimeError("upstream primary fingerprint does not match the reviewed identity")
 
 
-def validate_signature_status(text):
+def validate_signature_status(text, fingerprint=FINGERPRINT):
     valid = []
     forbidden = {"BADSIG", "ERRSIG", "NO_PUBKEY", "EXPSIG", "EXPKEYSIG", "REVKEYSIG",
                  "KEYREVOKED", "KEYEXPIRED", "SIGEXPIRED", "FAILURE"}
@@ -92,7 +97,7 @@ def validate_signature_status(text):
             raise RuntimeError("invalid, expired, revoked or unverifiable upstream signature")
         if fields[1] == "VALIDSIG":
             # VALIDSIG fpr date timestamp expire version reserved pkalgo hashalgo class primary-fpr
-            if len(fields) < 12 or fields[-1] != FINGERPRINT or fields[9] not in ("8", "9", "10", "11"):
+            if len(fields) < 12 or fields[-1] != fingerprint or fields[9] not in ("8", "9", "10", "11"):
                 raise RuntimeError("unexpected signer or weak upstream signature digest")
             valid.append(fields)
     if len(valid) != 1:
@@ -125,10 +130,50 @@ def removed(name):
                         "root/.bash_history", "home/alarm/.bash_history"))
 
 
-def sanitize(source, destination):
+@contextmanager
+def upstream_archive(source):
+    if not str(source).endswith(".zst"):
+        with tarfile.open(source, "r|gz") as archive:
+            yield archive
+        return
+    # Decode a stream, never extract a rootfs or execute its programs on the host.
+    process = subprocess.Popen(["zstd", "--decompress", "--stdout", "--", str(source)],
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        with tarfile.open(fileobj=process.stdout, mode="r|") as archive:
+            yield archive
+        # Drain bounded trailing bytes so a malformed stream cannot hang wait().
+        trailing = 0
+        while chunk := process.stdout.read(1024 * 1024):
+            trailing += len(chunk)
+            if trailing > 1024 * 1024:
+                raise RuntimeError("unexpected data after upstream tar archive")
+        if process.wait(timeout=120):
+            raise RuntimeError("upstream zstd decompression failed")
+    finally:
+        process.stdout.close()
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+
+
+def strip_prefix(name, prefix):
+    name = normalized(name)
+    if not prefix or not name:
+        return name
+    if name == prefix:
+        return ""
+    if not name.startswith(prefix + "/"):
+        raise RuntimeError("upstream archive member outside reviewed root prefix: "
+                           + json.dumps(name[:160]))
+    return name[len(prefix) + 1:]
+
+
+def sanitize(source, destination, prefix=""):
     """Repack verified bytes, never call extract/extractall or follow archive links."""
     seen, kinds, count, expanded = set(), {}, 0, 0
-    with tarfile.open(source, "r|gz") as archive, destination.open("xb") as raw:
+    metadata_seen = set()
+    with upstream_archive(source) as archive, destination.open("xb") as raw:
         with gzip.GzipFile(filename="", mode="wb", fileobj=raw, compresslevel=1, mtime=0) as compressed:
             with tarfile.open(fileobj=compressed, mode="w|", format=tarfile.PAX_FORMAT) as output:
                 for member in archive:
@@ -137,7 +182,16 @@ def sanitize(source, destination):
                     if (count > MAX_ENTRIES or expanded > MAX_EXPANDED
                             or not 0 <= member.size <= 2 * 1024**3):
                         raise RuntimeError("rootfs archive exceeds expansion limits")
-                    name = normalized(member.name)
+                    # Arch ships this signed informational sibling outside the
+                    # rootfs directory. Never ADD it or accept arbitrary siblings.
+                    metadata = normalized(member.name)
+                    limits = {"pkglist.x86_64.txt": 1024 * 1024, "version": 64 * 1024}
+                    if prefix == "root.x86_64" and metadata in limits:
+                        if metadata in metadata_seen or not member.isfile() or member.size > limits[metadata]:
+                            raise RuntimeError("invalid upstream bootstrap metadata")
+                        metadata_seen.add(metadata)
+                        continue
+                    name = strip_prefix(member.name, prefix)
                     if not name:
                         if not member.isdir():
                             raise RuntimeError("invalid rootfs root entry")
@@ -163,7 +217,7 @@ def sanitize(source, destination):
                         if joined == ".." or joined.startswith("../"):
                             raise RuntimeError("escaping rootfs symlink")
                     if member.islnk():
-                        target = normalized(member.linkname)
+                        target = strip_prefix(member.linkname, prefix)
                         if kinds.get(target) != "file" or removed(target):
                             raise RuntimeError("unsafe or forward rootfs hard link")
                         member.linkname = target
@@ -199,32 +253,43 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True, help="new output directory")
     parser.add_argument("--architecture", choices=TARGETS, default="aarch64")
+    parser.add_argument("--execution", choices=("native", "emulated"), default="native")
     args = parser.parse_args()
     selected = target(args.architecture)
+    if selected.get("bootstrap") == "signed-packages":
+        from packages import bootstrap
+        bootstrap(args.output, args.architecture, args.execution)
+        return
     rootfs_url = selected["rootfs_url"]
+    fingerprint = selected["fingerprint"]
+    origin = "https://" + urllib.parse.urlsplit(rootfs_url).netloc
     args.output.mkdir(mode=0o700)
     key = ROOT / selected["key"]
     with tempfile.TemporaryDirectory(prefix="arch-rootfs-", dir=args.output) as temp:
         staging = Path(temp)
         home = staging / "gnupg"
         home.mkdir(mode=0o700)
-        validate_key_records(gpg(home, "--with-colons", "--import-options", "show-only", "--import", str(key)))
+        validate_key_records(gpg(home, "--with-colons", "--import-options", "show-only", "--import", str(key)),
+                             fingerprint)
         gpg(home, "--import", str(key))
-        original, signature = staging / "upstream.tar.gz", staging / "upstream.tar.gz.sig"
+        original = staging / ("upstream.tar.zst" if rootfs_url.endswith(".zst") else "upstream.tar.gz")
+        signature = staging / "upstream.sig"
         print("Downloading upstream rootfs and detached signature over verified HTTPS...", flush=True)
-        sig_digest, _ = download(rootfs_url + ".sig", signature, 64 * 1024)
-        digest, size = download(rootfs_url, original, MAX_DOWNLOAD)
-        validate_signature_status(gpg(home, "--status-fd", "1", "--verify", str(signature), str(original)))
+        sig_digest, _ = download(rootfs_url + ".sig", signature, 64 * 1024, origin)
+        digest, size = download(rootfs_url, original, MAX_DOWNLOAD, origin)
+        validate_signature_status(gpg(home, "--status-fd", "1", "--verify", str(signature), str(original)),
+                                  fingerprint)
         print("Upstream signature verified; sanitizing the rootfs without host extraction...", flush=True)
         sanitized = args.output / "rootfs.tar.gz"
-        count, expanded = sanitize(original, sanitized)
+        count, expanded = sanitize(original, sanitized, selected.get("archive_prefix", ""))
         with sanitized.open("rb") as stream:
             sanitized_digest = hashlib.file_digest(stream, "sha256").hexdigest()
         record = {
             "schema_version": 1, "platform": selected["platform"],
             "architecture": args.architecture, "distribution": selected["distribution"],
+            "execution_mode": args.execution,
             "rootfs_url": rootfs_url, "signature_url": rootfs_url + ".sig",
-            "signer_primary_fingerprint": FINGERPRINT,
+            "signer_primary_fingerprint": fingerprint,
             "rootfs_sha256": digest, "rootfs_bytes": size, "signature_sha256": sig_digest,
             "public_key_sha256": hashlib.sha256(key.read_bytes()).hexdigest(),
             "sanitized_rootfs_sha256": sanitized_digest, "archive_entries": count,

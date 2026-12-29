@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       architectures:
-        description: 'all (available reviewed runners), or comma-separated architecture names'
+        description: 'all five targets, or comma-separated names; native/emulated builds, independent failures'
         type: string
         default: all
       release_month:
@@ -72,6 +72,7 @@ jobs:
             --month "$RELEASE_MONTH" "${flags[@]}" --github-output "$GITHUB_OUTPUT"
 
   build:
+    name: build (${{ matrix.architecture }})
     needs: [offline, prepare]
     if: >-
       github.repository == 'merlos/arch-docker-images' &&
@@ -81,14 +82,30 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - name: Verify upstream, build and test both variants natively
+      - name: Require reviewed bootstrap and native runner
+        env:
+          BLOCKED: ${{ matrix.blocked }}
+        run: |
+          if [[ -n $BLOCKED ]]; then
+            echo "::error::$BLOCKED"
+            exit 1
+          fi
+      - name: Set up isolated CI emulation
+        if: matrix.execution == 'emulated' && matrix.blocked == ''
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+        with:
+          image: tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          platforms: ${{ matrix.emulator }}
+          cache-image: false
+      - name: Verify upstream, build and test both variants
         env:
           ARCHITECTURE: ${{ matrix.architecture }}
+          BUILD_EXECUTION: ${{ matrix.execution }}
         run: scripts/build.sh "$RUNNER_TEMP/arch-images" "$ARCHITECTURE"
       - name: Retain tested images and verification record
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -156,3 +173,31 @@ jobs:
           RELEASE_MONTH: ${{ needs.prepare.outputs.month }}
           REFRESH_PLATFORMS: ${{ needs.prepare.outputs.refresh }}
         run: scripts/publish.sh "$RUNNER_TEMP/arch-images"
+
+  notify:
+    needs: [offline, prepare, build, publish]
+    if: >-
+      always() && !cancelled() &&
+      github.repository == 'merlos/arch-docker-images' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: arch-image-notification
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Report architecture failures and publication outcome
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_MONTH: ${{ needs.prepare.outputs.month }}
+          NOTIFY_USER: ${{ vars.ARCH_IMAGES_NOTIFY_USER || github.repository_owner }}
+          JOB_RESULTS: ${{ toJSON(needs) }}
+        run: python3 scripts/notify.py

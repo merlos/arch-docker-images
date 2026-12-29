@@ -11,7 +11,11 @@ MIRROR = "https://ca.us.mirror.archlinuxarm.org"
 TARGETS = {
     "x86_64": {
         "platform": "linux/amd64", "distribution": "Arch Linux",
-        "blocked": "Official bootstrap signer and package keyring require explicit review.",
+        "host": "x86_64", "carch": "x86_64", "runner": "ubuntu-24.04",
+        "rootfs_url": "https://fastly.mirror.pkgbuild.com/iso/latest/archlinux-bootstrap-x86_64.tar.zst",
+        "fingerprint": "3E80CA1A8B89F69CBA57D98A76A5EF9054449A5C",
+        "key": "keys/archlinux.asc", "archive_prefix": "root.x86_64",
+        "package_keyring": "archlinux",
     },
     "aarch64": {
         "platform": "linux/arm64", "distribution": "Arch Linux ARM",
@@ -22,17 +26,32 @@ TARGETS = {
     "armv7h": {
         "platform": "linux/arm/v7", "distribution": "Arch Linux ARM",
         "host": "armv7l", "carch": "armv7h",
+        "emulator": "arm",
         "runner": ["self-hosted", "Linux", "arch-images-armv7"],
         "rootfs_url": MIRROR + "/os/ArchLinuxARM-armv7-latest.tar.gz",
         "fingerprint": FINGERPRINT, "key": "keys/archlinuxarm.asc",
     },
     "riscv64": {
         "platform": "linux/riscv64", "distribution": "Arch Linux RISC-V",
-        "blocked": "No reviewed signed rootfs; native runner and package trust also required.",
+        "host": "riscv64", "carch": "riscv64", "runner": "ubuntu-24.04",
+        "emulator": "riscv64", "bootstrap": "signed-packages",
+        "fingerprint": "B5971F2C5C10A9A08C60030F786C63F330D7CB92",
+        "key": "keys/archriscv.asc",
+        "repositories": [
+            ["core", "https://riscv.mirror.pkgbuild.com/repo/core"],
+            ["extra", "https://riscv.mirror.pkgbuild.com/repo/extra"],
+        ],
     },
     "powerpc64le": {
         "platform": "linux/ppc64le", "distribution": "Arch POWER",
-        "blocked": "Signed ISO-to-rootfs adapter, signer review and native runner required.",
+        "host": "ppc64le", "carch": "powerpc64le", "runner": "ubuntu-24.04",
+        "emulator": "ppc64le", "bootstrap": "signed-packages",
+        "fingerprint": "D201F92AE42528456537C3F9B96775F34689694C",
+        "key": "keys/archpower.asc",
+        "repositories": [
+            ["base-any", "https://repo.archlinuxpower.org/base/any"],
+            ["base", "https://repo.archlinuxpower.org/base/powerpc64le"],
+        ],
     },
 }
 
@@ -51,15 +70,23 @@ def release_month(value):
 
 
 def plan(selection, month, refresh=False, enable_armv7=False):
-    enabled = [name for name, value in TARGETS.items()
-               if "blocked" not in value and (name != "armv7h" or enable_armv7)]
-    names = enabled if selection == "all" else [name.strip() for name in selection.split(",")]
+    # "all" means the entire catalog. Unsupported targets are explicit failed
+    # hosted-runner legs, not silently omitted or queued on nonexistent hardware.
+    names = list(TARGETS) if selection == "all" else [name.strip() for name in selection.split(",")]
     if not names or len(names) != len(set(names)):
         raise ValueError("select unique architecture names or all")
     matrix = []
     for name in names:
-        value = target(name)
-        matrix.append({"architecture": name, "runner": value["runner"]})
+        if name not in TARGETS:
+            raise ValueError(f"unknown architecture: {name}")
+        value = TARGETS[name]
+        blocked = value.get("blocked", "")
+        emulated = bool(value.get("emulator")) and not (name == "armv7h" and enable_armv7)
+        matrix.append({"architecture": name,
+                       "runner": "ubuntu-24.04" if blocked or emulated else value["runner"],
+                       "execution": "emulated" if emulated else "native",
+                       "emulator": value.get("emulator", ""),
+                       "blocked": blocked})
     return {
         "matrix": {"include": matrix},
         "month": release_month(month or datetime.now(timezone.utc).strftime("%Y-%m")),

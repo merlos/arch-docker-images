@@ -1,19 +1,39 @@
 # Agent instructions
 
-This standalone project builds generic native Arch-family container images from
-signed upstream root filesystems. Read `SPEC.md`. aarch64 is enabled; armv7h uses
-an opt-in native runner. x86_64, riscv64 and powerpc64le are cataloged but gated
-pending bootstrap/trust review; never enable them by accepting unsigned inputs.
+This standalone project builds generic Arch-family container images from
+signed upstream root filesystems or individually signed packages. Read `SPEC.md`.
+x86_64/aarch64 use rootfs adapters; armv7h uses emulated CI or an opt-in native runner.
+riscv64/powerpc64le use signed-package adapters, not unsigned rootfs or ISO inputs;
+their real build acceptance must be recorded separately from implementation.
+`all` accounts for all five targets: unavailable targets fail independently on
+hosted runners and notify the owner, without blocking successful publication.
+AMD64/ARM64 use native CI. ARMv7 defaults to emulated CI, with opt-in native testing.
+RISC-V/PPC64LE use emulated CI. The user approved both pinned signing identities
+and a validation-only branch push on 2026-12-29. No permission to push main or
+publish follows from validation approval. `.github/workflows/validate.yml` has
+contents-read only and uses isolated hosted runners.
 
 - `Dockerfile`: `base` and `base-devel` targets, never a third-party base image.
 - `keys/`: reviewed public upstream signing key; fingerprint in `SPEC.md`.
 - `scripts/`: bounded HTTPS download/verification, native builds and smoke tests.
+  `packages.py` treats unsigned repository databases as discovery only, verifies
+  every package with the exact approved key, and resolves dependencies from signed
+  PKGINFO. Pacman validates versions during the signed in-container transaction.
+  Tar payloads are streamed/repacked on the host, never extracted or executed.
 - `tests/`: offline unit/workflow contracts; never execute recipes on the host.
 - `.github/workflows/publish.yml`: read-only build/tests; separate trusted publication.
+  A separate main-only notification job has actions-read/issues-write, never registry
+  credentials or image execution; it mentions the owner in a deduplicated failure issue.
 
 Never disable TLS verification, accept unsigned rootfs/packages, enable weak
-signatures, install host packages/emulation, or expose host homes/sockets/secrets
+signatures, install local host packages/emulation, or expose host homes/sockets/secrets
 to running images. Rootfs extraction belongs to Docker, not the host.
+The user approved CI emulation on 2026-12-29. Only isolated trusted GitHub build
+runners may register emulators using the immutable action/helper image in the
+workflow. The privileged binfmt helper is the sole setup exception; image builds/
+smoke tests never run privileged. No local host emulation installation.
+Record native/emulated execution in provenance; emulated CI is not native
+hardware acceptance. Signatures, TLS and runtime sandbox policy remain unchanged.
 Rootfs basenames may contain literal systemd `\xHH` escapes; preserve those bytes,
 never decode them. Traversal, control bytes and escaped directory components fail.
 Do not publish from PRs. Pin actions and consumer references to immutable IDs.
@@ -35,7 +55,9 @@ Both neutral archlinux and ARM-only archlinuxarm packages require public visibil
 Validation: `python3 -m unittest discover -s tests -v`, shell `bash -n`, and
 `python3 scripts/fetch.py --help`. Native tests require the selected native Linux
 host, Docker, GnuPG and Python 3.11+:
-`scripts/build.sh OUTPUT_DIRECTORY [aarch64|armv7h]`.
+`scripts/build.sh OUTPUT_DIRECTORY [x86_64|aarch64|armv7h|riscv64|powerpc64le]`.
+For emulated CI, set `BUILD_EXECUTION=emulated` only on an already configured
+isolated x86_64 runner; local scripts never install emulators.
 This downloads a large rootfs and rolling packages. Never claim reproducible
 image bytes, Snapdragon hardware acceptance or successful publication from mocks.
 Record skipped native checks and public-registry visibility requirements.

@@ -1,21 +1,26 @@
 # Arch-family Docker images
 
-Generic native containers built from a signature-verified
-[official Arch Linux ARM root filesystem](https://archlinuxarm.org/about/downloads).
-No third-party base image, cross-emulation or device-specific kernel.
+Generic containers built from a signature-verified
+[official Arch Linux bootstrap](https://archlinux.org/download/) or
+[Arch Linux ARM root filesystem](https://archlinuxarm.org/about/downloads), or
+individually authenticated RISC-V/ArchPOWER packages.
+No third-party base image or device-specific kernel. AMD64/ARM64 CI runs natively;
+ARMv7/RISC-V/PPC64LE CI uses QEMU; an optional native ARMv7 runner is available.
 
 These are **project-maintained images**, not Docker Official Images or
 containers maintained by Arch Linux ARM.
 
 | Architecture | Docker platform | Distribution | Status |
 | --- | --- | --- | --- |
-| x86_64 | linux/amd64 | Arch Linux | Gated pending signing/bootstrap review |
+| x86_64 | linux/amd64 | Arch Linux | Enabled; both variants passed local native tests |
 | aarch64 | linux/arm64 | Arch Linux ARM | Enabled |
-| armv7h | linux/arm/v7 | Arch Linux ARM | Opt-in native runner |
-| riscv64 | linux/riscv64 | Arch Linux RISC-V | Gated pending signed bootstrap/trust review |
-| powerpc64le | linux/ppc64le | Arch POWER | Gated pending signed ISO adapter/trust review |
+| armv7h | linux/arm/v7 | Arch Linux ARM | Emulated CI; optional native runner |
+| riscv64 | linux/riscv64 | Arch Linux RISC-V | Signed-package adapter; emulated acceptance pending |
+| powerpc64le | linux/ppc64le | Arch POWER | Signed-package adapter; emulated acceptance pending |
 
-The catalog does **not** imply that all five platforms are already supported.
+The goal is all five platforms. `architectures=all` accounts for **every target**:
+unavailable targets fail independently with a reason, rather than being omitted.
+The catalog does **not** imply that all five platforms have passed real builds.
 
 ## Images
 
@@ -128,10 +133,21 @@ The vendored upstream key is pinned to
 `68B3537F39A313B3E574D06777193F152BDBE6A6`, published on upstream's
 [package-signing page](https://archlinuxarm.org/about/package-signing).
 Rootfs signatures are verified before Docker extracts anything.
+For AMD64, the separately approved official Arch release-signing key is
+`3E80CA1A8B89F69CBA57D98A76A5EF9054449A5C`, published on
+[Arch's download page](https://archlinux.org/download/).
+The Zstandard bootstrap is verified and safely repacked without host extraction.
+RISC-V pins Felix Yan's `B5971F2C5C10A9A08C60030F786C63F330D7CB92`;
+ArchPOWER pins Alexander Baldeck's `D201F92AE42528456537C3F9B96775F34689694C`.
+Both were explicitly approved on 2026-12-29. Their rootfs is assembled from signed
+packages, not an existing third-party image, unsigned rootfs or converted ISO.
+Repository databases only locate candidates; signatures and signed package
+metadata establish trust. Pacman enforces dependency versions inside Docker.
 The build records exact upstream digests and source URLs in
 `/usr/share/arch-docker-images/provenance.json`.
 
-Package signatures are required. The reviewed upstream build-system key is
+Package signatures are required. AMD64 uses Arch's packaged `archlinux` keyring.
+On ARM, the reviewed upstream build-system key is
 locally certified directly; historical SHA-1 third-party certifications are
 not enabled. Upstream databases remain optional-signature because they are unsigned.
 Local certification private keys are removed from exported images.
@@ -160,24 +176,41 @@ URLs and package repositories roll forward.
 
 ## Build and test
 
-Requires the selected native **aarch64 or ARMv7 Linux** host, Docker, GnuPG and Python 3.11+.
-No host package installation or emulation setup is performed.
+Native builds require the selected architecture's Linux host, Docker,
+GnuPG and Python 3.11+. AMD64 and signed-package decoding require Zstandard.
+Local scripts perform no host package installation or emulation setup.
+Only isolated GitHub build jobs register a checksum-addressed QEMU
+helper, with an immutable setup action. Emulated checks are not native hardware
+acceptance; signatures and normal runtime sandbox settings remain required.
 
 ```sh
 python3 -m unittest discover -s tests -v
 scripts/build.sh /path/to/NEW-output-directory
+# On a native x86_64 host:
+scripts/build.sh /path/to/another-NEW-output-directory x86_64
 # On a native armv7l host:
-scripts/build.sh /path/to/another-NEW-output-directory armv7h
+scripts/build.sh /path/to/armv7-NEW-output-directory armv7h
 ```
 
-The native build downloads a roughly 800 MB rootfs plus updates, needs several GB
+The native build downloads a rootfs (roughly 128 MB for AMD64, 800 MB for ARM64)
+plus updates, needs several GB
 of free disk, and exports both tested images. Smoke tests install signed
 dependencies and build a tiny fixture inside disposable containers.
-On x86_64, offline tests run but native builds deliberately refuse.
+The default architecture remains aarch64; specify x86_64 on an AMD64 host.
+
+Validation on 2026-12-29: 58 offline tests, shell syntax and workflow YAML parsing
+passed after adding the signed-package adapters. Both AMD64 variants previously
+passed a real local native build, signed dependency
+installation, non-root fixture build and unsigned-package rejection, and the
+exported artifact checksums/metadata verified. Updated ARM64 and emulated ARMv7
+builds were not run locally; no new GHCR publication or live failure issue was
+performed. The updated adapters and BuildKit package mount still require real
+workflow acceptance. The separate validation-branch workflow has read-only
+permissions and never publishes images.
 
 ## Publication and maintenance
 
-Pushes to `main`, manual Actions dispatches and monthly scheduled runs perform verification, native build and
+Pushes to `main`, manual Actions dispatches and monthly scheduled runs perform verification, native/emulated builds and
 tests before a separate GHCR publication job. Pull requests run offline tests
 only. No registry token is provided to image builds or tests.
 Review rootfs/key updates and workflow changes before merging.
@@ -194,6 +227,14 @@ Each architecture builds independently (`fail-fast: false`). Successful complete
 base/base-devel pairs are published even when another architecture fails.
 The workflow remains visibly failed for a failed build; its publication job can
 still succeed. No successful pairs means no new release.
+
+A separate notification job creates a GitHub issue mentioning `@merlos` whenever
+selected architectures fail, are unavailable or do not run, or preparation/
+publication fails. It includes per-architecture reasons, the run attempt link,
+publication status and a same-month backfill command. An attempt creates at most
+one issue. Set `ARCH_IMAGES_NOTIFY_USER` to another GitHub username if desired;
+email/push delivery follows that account's GitHub notification settings.
+Notification failure is visible and cannot block publication.
 
 Monthly tags are mutable, additive release buckets backed by signed immutable
 `base-<commit>-<run>-<attempt>` and `base-devel-<commit>-<run>-<attempt>` revisions.
@@ -222,9 +263,16 @@ with a new run/attempt; immutable tags are never overwritten.
 **ARMv7 runner:** provision an isolated native `armv7l` Linux runner with Docker,
 GnuPG and Python 3.11+, labeled `self-hosted`, `Linux`, `arch-images-armv7`.
 Set repository variable `ARCH_IMAGES_ARMV7_ENABLED=true` to include it in `all`.
-Without that variable, default builds use aarch64 only; explicitly requesting
-`armv7h` still selects its runner. Never expose a persistent secret-bearing host
+Without that variable, ARMv7 builds and tests under QEMU on a hosted AMD64 runner,
+including when explicitly requested. Never expose a persistent secret-bearing host
 or run PR builds on that runner.
+
+**Pending acceptance (2026-12-29):** RISC-V/PPC64LE now have reviewed signing
+identities and signed-package bootstrap adapters, avoiding unsigned rootfs and
+ISO conversion. Real emulated builds and runtime tests must still pass.
+PPC64LE repository downloads returned HTTP 403 from the local development network;
+hosted-runner access must be checked. A readable listing is not download acceptance.
+Never substitute unsigned inputs to make a release appear complete.
 
 **First publication:** GitHub may initially create the GHCR packages as private.
 Set both `archlinux` and `archlinuxarm` package visibility to **Public** in GitHub package
