@@ -99,7 +99,13 @@ it does not execute images. Only that job has packages-write/OIDC permissions.
 No available complete artifact means no publication. Corrupt artifacts fail
 closed rather than being silently omitted.
 
-Pin all external actions. Publish non-overwriting
+Pin all external actions. Publish OCI indexes with release-month annotations,
+preserving the tested/signed child
+manifest digests even when Docker load/push uses Docker media types. Resolve and
+validate descriptors with Buildx dry-run, then upload the OCI index with the
+version- and SHA-256-pinned regctl publication tool using Docker's registry
+credentials. Check the uploaded index digest against the exact submitted bytes.
+Publish non-overwriting
 `<variant>-<architecture>-<commit>-<run>-<attempt>` child tags and
 `<variant>-<commit>-<run>-<attempt>` index revision tags. Publish keyless signatures
 and SLSA v1 provenance for child and index digests; index provenance references

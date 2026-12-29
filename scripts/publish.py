@@ -6,6 +6,7 @@ errors. Only immutable digests from verified artifacts or signed prior indexes
 can be included in a release.
 """
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -23,11 +24,12 @@ IMAGES = ("ghcr.io/merlos/archlinux", "ghcr.io/merlos/archlinuxarm")
 VARIANTS = ("base", "base-devel")
 IDENTITY = f"https://github.com/{REPOSITORY}/.github/workflows/publish.yml@refs/heads/main"
 MONTH_ANNOTATION = "org.arch-docker-images.release-month"
+OCI_INDEX = "application/vnd.oci.image.index.v1+json"
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
 
 
-def run(*command):
-    result = subprocess.run(command, capture_output=True, text=True, timeout=1800)
+def run(*command, input=None):
+    result = subprocess.run(command, input=input, capture_output=True, text=True, timeout=1800)
     if result.returncode:
         raise RuntimeError(f"{command[0]} {command[1]} failed: {result.stderr[:2000]}")
     return result.stdout
@@ -182,12 +184,26 @@ def index_predicate(image, variant, month, members, release):
 
 
 def create_index(reference, image, members, month):
-    run("docker", "buildx", "imagetools", "create", "--tag", reference,
-        "--annotation", f"index:{MONTH_ANNOTATION}={month}",
-        *(image + "@" + digest for digest in members.values()))
-    pinned = image + "@" + manifest_digest(reference)
+    # Docker load/push can produce Docker-format children. Buildx chooses a
+    # Docker manifest list for those children and rejects index annotations.
+    # Resolve descriptors without publishing, then wrap the unchanged children
+    # in an OCI index. OCI indexes may reference Docker-format manifests.
+    value = json.loads(run("docker", "buildx", "imagetools", "create", "--dry-run",
+                           "--prefer-index=true",
+                           *(image + "@" + digest for digest in members.values())))
+    if value.get("schemaVersion") != 2 or index_members(value) != members:
+        raise RuntimeError("resolved index does not match the intended platform set")
+    value["mediaType"] = OCI_INDEX
+    value.setdefault("annotations", {})[MONTH_ANNOTATION] = month
+    payload = json.dumps(value, indent=2) + "\n"
+    expected = "sha256:" + hashlib.sha256(payload.encode()).hexdigest()
+    run("regctl", "manifest", "put", "--content-type", OCI_INDEX, reference, input=payload)
+    if manifest_digest(reference) != expected:
+        raise RuntimeError("published index digest does not match the intended OCI index")
+    pinned = image + "@" + expected
     value = read_manifest(pinned)
     if (index_members(value) != members
+            or value.get("mediaType") != OCI_INDEX
             or value.get("annotations", {}).get(MONTH_ANNOTATION) != month):
         raise RuntimeError("published index does not match the intended platform set/month")
     return pinned
